@@ -1,0 +1,22 @@
+
+target/
+*.exe
+*.db
+*.db-shm
+*.db-wal
+*.o
+*.a
+*.dll
+*.pdb
+*.zip
+
+# backupy / tymczasowe
+*.bak
+*.tmp
+
+# benchmark output
+mem_*.db
+verify*.db
+huge_*.db
+
+/target
