@@ -91073,44 +91073,25 @@ SQLITE_PRIVATE void sqlite3VdbeRecordUnpack(
   idx = getVarint32(aKey, szHdr);
   d = szHdr;
   u = 0;
-  /* --- ZOPTYMALIZOWANA PĘTLA SIMD --- */
-// Potrzebujemy nagłówków dla AVX2 na początku sqlite3.c lub przed funkcją
+  /* Scalar header decode. A previous "AVX2" version read 32 bytes past the
+  ** record header (_mm256_loadu_si256 over a few-byte header), causing
+  ** out-of-bounds reads that crashed when a record landed near an unmapped
+  ** page. This path is only used for the general (non-integer) comparator, so
+  ** correctness matters far more than shaving a few cycles here. */
+  while( idx<szHdr && d<=(u32)nKey ){
+    u32 serial_type;
 
-
-// ... wewnątrz sqlite3VdbeRecordUnpack ...
-
-// 1. Pre-scan nagłówka za pomocą AVX2
-__m256i simd_data = _mm256_loadu_si256((__m256i*)&aKey[idx]);
-u32 term_mask = _mm256_movemask_epi8(
-    _mm256_cmpeq_epi8(_mm256_and_si256(simd_data, _mm256_set1_epi8(0x80)), _mm256_setzero_si256())
-);
-
-while( idx<szHdr && d<=(u32)nKey ){
-  u32 serial_type;
-
-  // Zamiast powolnego sqlite3GetVarint32, używamy informacji z term_mask
-  int v_len = (__builtin_ctz(term_mask) + 1); 
-  
-  // Szybkie dekodowanie (uproszczone dla varint 1-2 bajtowych, najczęstszych)
-  if( v_len == 1 ){
-    serial_type = aKey[idx];
-  } else {
-    // Jeśli varint jest dłuższy, używamy standardowej funkcji jako fallback
-    sqlite3GetVarint32(&aKey[idx], &serial_type);
+    idx += getVarint32(&aKey[idx], serial_type);
+    pMem->enc = pKeyInfo->enc;
+    pMem->db = pKeyInfo->db;
+    /* pMem->flags = 0; // sqlite3VdbeSerialGet() will set this for us */
+    pMem->szMalloc = 0;
+    pMem->z = 0;
+    sqlite3VdbeSerialGet(&aKey[d], serial_type, pMem);
+    d += sqlite3VdbeSerialTypeLen(serial_type);
+    if( (++u)>=p->nField ) break;
+    pMem++;
   }
-
-  idx += v_len;
-  term_mask >>= v_len; // Przesuwamy maskę o zużyte bajty
-
-  pMem->enc = pKeyInfo->enc;
-  pMem->db = pKeyInfo->db;
-  pMem->szMalloc = 0;
-  pMem->z = 0;
-  sqlite3VdbeSerialGet(&aKey[d], serial_type, pMem);
-  d += sqlite3VdbeSerialTypeLen(serial_type);
-  if( (++u)>=p->nField ) break;
-  pMem++;
-}
   if( d>(u32)nKey && u ){
     assert( CORRUPT_DB );
     /* In a corrupt record entry, the last pMem might have been set up using
@@ -91657,8 +91638,11 @@ SQLITE_PRIVATE int sqlite3VdbeRecordCompareWithSkip(
         if( serial_type==7 ){
           if( serialGet7(&aKey1[d1], &mem1) ){
             rc = -1;  /* mem1 is a NaN */
-        rc = (mem1.u.r > pRhs->u.r) - (mem1.u.r < pRhs->u.r);
-		  }else{
+          }else if( mem1.u.r<pRhs->u.r ){
+            rc = -1;
+          }else if( mem1.u.r>pRhs->u.r ){
+            rc = +1;
+          }else{
             assert( rc==0 );
           }
         }else{
@@ -106607,9 +106591,12 @@ static SorterCompare vdbeSorterGetCompare(VdbeSorter *p){
 ** an error occurs.
 */
 
-typedef struct {
-    long long cols[6];
-} RecordFFI;
+/* The Rust sort/gather code hard-codes the SorterRecord layout it reads and
+** writes: the record data (SRVAL) begins 16 bytes in, and u.pNext lives at
+** offset 8.  Anchor those assumptions here so an ABI/layout change on some
+** platform fails the build instead of corrupting memory at runtime. */
+typedef char ultra_assert_sorterrecord_size[(sizeof(SorterRecord)==16) ? 1 : -1];
+typedef char ultra_assert_sorterrecord_pnext[(offsetof(SorterRecord,u.pNext)==8) ? 1 : -1];
 
 /* --- temporary phase-timing instrumentation (gated by env ULTRA_TIMING) --- */
 static double ultra_wall(void){
@@ -106651,13 +106638,23 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* Teraz lista zawsze używa pNext — liczymy elementy */
+  /* Decide up front whether this sort is a candidate for the Rust integer
+  ** fast path. Only then is it worth counting elements and building the
+  ** pointer array; unsupported cases (non-integer / stable / spilling /
+  ** >3 key fields) go straight to SQLite's own merge sort below. */
   {
+    int nKeyField = pTask->pSorter->pKeyInfo->nKeyField;
+    int useUltra = ( pTask->pSorter->bStable==0
+                  && pTask->pSorter->bUsePMA==0
+                  && pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
+                  && nKeyField>=1 && nKeyField<=3 );
     size_t nElem = 0;
-    SorterRecord *pCount = p;
-    while( pCount ){ nElem++; pCount = pCount->u.pNext; }
+    if( useUltra ){
+      SorterRecord *pCount = p;
+      while( pCount ){ nElem++; pCount = pCount->u.pNext; }
+    }
 
-    if( nElem >= 2000 ){
+    if( useUltra && nElem >= 2000 ){
       SorterRecord **ppArr = (SorterRecord**)
           sqlite3_malloc64(nElem * sizeof(SorterRecord*));
       if( ppArr ){
@@ -106673,27 +106670,16 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
         }
         if(_uto) _ut1 = ultra_wall();
 
-        extern void ultra_sort_integers(void **ptr, size_t len, int descending);
         extern int ultra_sort_multi_integers(
           void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
         );
-        int ultraSorted = 0;
-
-        if( pTask->pSorter->bStable==0
-         && pTask->pSorter->typeMask == SORTER_TYPE_INTEGER
-        ){
-          int desc = pTask->pSorter->pKeyInfo->aSortFlags[0] ? 1 : 0;
-          if( pTask->pSorter->pKeyInfo->nKeyField>1 ){
-            ultraSorted = ultra_sort_multi_integers(
-              (void**)ppArr, nElem,
-              (size_t)pTask->pSorter->pKeyInfo->nKeyField,
-              pTask->pSorter->pKeyInfo->aSortFlags
-            );
-          }else{
-            ultra_sort_integers((void**)ppArr, nElem, desc);
-            ultraSorted = 1;
-          }
-        }
+        /* Single entry point (also for nKeyField==1): returns 1 only if the
+        ** records were actually decoded and sorted, 0 to request fallback. */
+        int ultraSorted = ultra_sort_multi_integers(
+          (void**)ppArr, nElem,
+          (size_t)nKeyField,
+          pTask->pSorter->pKeyInfo->aSortFlags
+        );
 
         if( ultraSorted ){
           if(_uto) _ut2 = ultra_wall();
@@ -106707,12 +106693,12 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           **   - per-record (aMemory==0): each old record is freed individually
           ** After compaction the sorter always owns a single bulk block. */
           u8 *oldMem = pList->aMemory;
-          /* Only compact for the terminal in-memory read (no PMA spill). When
-          ** flushing to a PMA (bUsePMA!=0) the records are written to disk and
-          ** freed immediately, and the aMemory block is reused across flushes,
-          ** so reassigning it here would be unsafe. */
+          /* Compact only when the whole thing fits an int (iMemory/nMemory are
+          ** int fields, and sqlite3_malloc64 caps allocations near 2GB anyway).
+          ** Otherwise fall back to in-place relinking. bUsePMA==0 is already
+          ** guaranteed by the useUltra guard above. */
           u8 *newMem = 0;
-          if( pTask->pSorter->bUsePMA==0 ){
+          if( totalSize>0 && totalSize <= (sqlite3_int64)0x7fffff00 ){
             newMem = (u8*)sqlite3_malloc64(totalSize);
           }
           if( newMem ){
