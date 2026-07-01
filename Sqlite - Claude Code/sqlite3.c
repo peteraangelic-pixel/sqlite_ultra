@@ -106588,9 +106588,12 @@ static SorterCompare vdbeSorterGetCompare(VdbeSorter *p){
 ** an error occurs.
 */
 
-typedef struct {
-    long long cols[6];
-} RecordFFI;
+/* The Rust sort/gather code hard-codes the SorterRecord layout it reads and
+** writes: the record data (SRVAL) begins 16 bytes in, and u.pNext lives at
+** offset 8.  Anchor those assumptions here so an ABI/layout change on some
+** platform fails the build instead of corrupting memory at runtime. */
+typedef char ultra_assert_sorterrecord_size[(sizeof(SorterRecord)==16) ? 1 : -1];
+typedef char ultra_assert_sorterrecord_pnext[(offsetof(SorterRecord,u.pNext)==8) ? 1 : -1];
 
 /* --- temporary phase-timing instrumentation (gated by env ULTRA_TIMING) --- */
 static double ultra_wall(void){
@@ -106632,13 +106635,23 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* Teraz lista zawsze używa pNext — liczymy elementy */
+  /* Decide up front whether this sort is a candidate for the Rust integer
+  ** fast path. Only then is it worth counting elements and building the
+  ** pointer array; unsupported cases (non-integer / stable / spilling /
+  ** >3 key fields) go straight to SQLite's own merge sort below. */
   {
+    int nKeyField = pTask->pSorter->pKeyInfo->nKeyField;
+    int useUltra = ( pTask->pSorter->bStable==0
+                  && pTask->pSorter->bUsePMA==0
+                  && pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
+                  && nKeyField>=1 && nKeyField<=3 );
     size_t nElem = 0;
-    SorterRecord *pCount = p;
-    while( pCount ){ nElem++; pCount = pCount->u.pNext; }
+    if( useUltra ){
+      SorterRecord *pCount = p;
+      while( pCount ){ nElem++; pCount = pCount->u.pNext; }
+    }
 
-    if( nElem >= 2000 ){
+    if( useUltra && nElem >= 2000 ){
       SorterRecord **ppArr = (SorterRecord**)
           sqlite3_malloc64(nElem * sizeof(SorterRecord*));
       if( ppArr ){
@@ -106654,27 +106667,16 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
         }
         if(_uto) _ut1 = ultra_wall();
 
-        extern void ultra_sort_integers(void **ptr, size_t len, int descending);
         extern int ultra_sort_multi_integers(
           void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
         );
-        int ultraSorted = 0;
-
-        if( pTask->pSorter->bStable==0
-         && pTask->pSorter->typeMask == SORTER_TYPE_INTEGER
-        ){
-          int desc = pTask->pSorter->pKeyInfo->aSortFlags[0] ? 1 : 0;
-          if( pTask->pSorter->pKeyInfo->nKeyField>1 ){
-            ultraSorted = ultra_sort_multi_integers(
-              (void**)ppArr, nElem,
-              (size_t)pTask->pSorter->pKeyInfo->nKeyField,
-              pTask->pSorter->pKeyInfo->aSortFlags
-            );
-          }else{
-            ultra_sort_integers((void**)ppArr, nElem, desc);
-            ultraSorted = 1;
-          }
-        }
+        /* Single entry point (also for nKeyField==1): returns 1 only if the
+        ** records were actually decoded and sorted, 0 to request fallback. */
+        int ultraSorted = ultra_sort_multi_integers(
+          (void**)ppArr, nElem,
+          (size_t)nKeyField,
+          pTask->pSorter->pKeyInfo->aSortFlags
+        );
 
         if( ultraSorted ){
           if(_uto) _ut2 = ultra_wall();
@@ -106688,12 +106690,12 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           **   - per-record (aMemory==0): each old record is freed individually
           ** After compaction the sorter always owns a single bulk block. */
           u8 *oldMem = pList->aMemory;
-          /* Only compact for the terminal in-memory read (no PMA spill). When
-          ** flushing to a PMA (bUsePMA!=0) the records are written to disk and
-          ** freed immediately, and the aMemory block is reused across flushes,
-          ** so reassigning it here would be unsafe. */
+          /* Compact only when the whole thing fits an int (iMemory/nMemory are
+          ** int fields, and sqlite3_malloc64 caps allocations near 2GB anyway).
+          ** Otherwise fall back to in-place relinking. bUsePMA==0 is already
+          ** guaranteed by the useUltra guard above. */
           u8 *newMem = 0;
-          if( pTask->pSorter->bUsePMA==0 ){
+          if( totalSize>0 && totalSize <= (sqlite3_int64)0x7fffff00 ){
             newMem = (u8*)sqlite3_malloc64(totalSize);
           }
           if( newMem ){

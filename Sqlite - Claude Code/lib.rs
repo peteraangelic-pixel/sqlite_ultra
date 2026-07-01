@@ -11,12 +11,6 @@ fn timing_enabled() -> bool {
     *ON.get_or_init(|| std::env::var("ULTRA_TIMING").is_ok())
 }
 
-type SorterCompareFn = unsafe extern "C" fn(
-    task: *mut u8, cached: *mut i32,
-    p1: *const u8, n1: i32,
-    p2: *const u8, n2: i32,
-) -> i32;
-
 const SRVAL_OFFSET: usize = 16;
 
 unsafe fn read_sqlite_varint(p: *const u8) -> (u64, usize) {
@@ -256,20 +250,6 @@ fn sort_keyed3(slice: &mut [usize], sort_flags: &[u8]) -> i32 {
     1
 }
 
-fn compare_sorter_records(task_addr: usize, cmp_addr: usize, a: usize, b: usize) -> std::cmp::Ordering {
-    unsafe {
-        let cmp: SorterCompareFn = std::mem::transmute(cmp_addr);
-        let pa = a as *const u8;
-        let pb = b as *const u8;
-        let n1 = *(pa as *const i32);
-        let d1 = pa.add(SRVAL_OFFSET);
-        let n2 = *(pb as *const i32);
-        let d2 = pb.add(SRVAL_OFFSET);
-        let mut bc: i32 = 0;
-        cmp(task_addr as *mut u8, &mut bc, d1, n1, d2, n2).cmp(&0)
-    }
-}
-
 fn get_pool() -> &'static rayon::ThreadPool {
     RAYON_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
@@ -279,19 +259,12 @@ fn get_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn ultra_sort_integers(
-    ptr: *mut *mut u8, len: usize, descending: i32,
-) {
-    if len < 2 || ptr.is_null() { return; }
-    let ptr_addr = ptr as usize;
-    get_pool().install(move || {
-        let slice = unsafe { slice::from_raw_parts_mut(ptr_addr as *mut usize, len) };
-        let flags = [if descending != 0 { 0x01 } else { 0x00 }];
-        let _ = sort_keyed1(slice, &flags);
-    });
-}
-
+/// Sort a pointer array of SorterRecord* by the first `n_key` (1..=3) integer
+/// key columns, writing the pointers back in sorted order. Returns 1 on
+/// success, 0 if any key is not a decodable integer or `n_key` is unsupported
+/// (in which case C must fall back to SQLite's own sorter). This is the single
+/// entry point for the integer fast path — there is deliberately no separate
+/// void one-key variant, so C always learns whether the sort actually happened.
 #[unsafe(no_mangle)]
 pub extern "C" fn ultra_sort_multi_integers(
     ptr: *mut *mut u8,
@@ -395,29 +368,3 @@ pub extern "C" fn ultra_sort_addr(pp: *mut usize, len: usize) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn ultra_sort_pointers(
-    ptr: *mut *mut u8, len: usize, task: *mut u8, compare: SorterCompareFn,
-) {
-    if len < 2 || ptr.is_null() { return; }
-    let ptr_addr = ptr as usize;
-    let task_addr = task as usize;
-    let cmp_addr = compare as usize;
-    {
-        let slice = unsafe { slice::from_raw_parts_mut(ptr_addr as *mut usize, len) };
-        slice.sort_by(|&a, &b| compare_sorter_records(task_addr, cmp_addr, a, b));
-    }
-}
-
-#[repr(C)] #[derive(Debug, Clone)]
-pub struct RecordFFI { pub cols: [i64; 6] }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn ultra_parallel_sort(ptr: *mut RecordFFI, len: usize) {
-    if len < 2 || ptr.is_null() { return; }
-    let ptr_addr = ptr as usize;
-    get_pool().install(move || {
-        let records = unsafe { slice::from_raw_parts_mut(ptr_addr as *mut RecordFFI, len) };
-        records.par_sort_unstable_by(|a, b| a.cols.cmp(&b.cols));
-    });
-}

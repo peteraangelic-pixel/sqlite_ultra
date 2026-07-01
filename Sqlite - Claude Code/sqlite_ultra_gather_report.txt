@@ -147,7 +147,42 @@ oryginalnym sqlite3.exe, zero crashy):
   + jawny spill 3M wierszy ORDER BY b,c,a.
 
 
-6. Uwagi / dalsze kroki
+6. Hardening patch (na podstawie uwag Codexa/ChatGPT)
+=====================================================
+
+Bez zmiany algorytmu, tylko bezpieczenstwo i czystosc:
+
+  1. Wczesny guard w vdbeSorterSort. Warunek kandydacki liczony PRZED
+     budowa ppArr:
+       bStable==0 && bUsePMA==0 && typeMask==INTEGER && 1<=nKeyField<=3
+     Nieobslugiwane przypadki (NULL/TEXT/mixed/spill/>3 klucze) ida od razu
+     oryginalnym sorterem, bez alokacji ppArr. Test 7 (spill) teraz poprawnie
+     idzie fallbackiem.
+
+  2. Jedno wejscie Rust. Usunieto void ultra_sort_integers; takze dla
+     nKeyField==1 uzywane jest ultra_sort_multi_integers(...), ktore zwraca
+     0/1. C traktuje sort jako udany tylko gdy zwroci 1 (wczesniej void =
+     "zawsze sukces").
+
+  3. Usuniete nieuzywane/niebezpieczne eksporty Rust:
+       ultra_sort_pointers (callback SQLite z Rusta - kierunek, ktory
+       wczesniej crashowal), compare_sorter_records, ultra_parallel_sort,
+       RecordFFI, typ SorterCompareFn. RecordFFI usuniete tez z C.
+
+  4. Guard rozmiaru: gather tylko gdy totalSize <= 0x7fffff00 (limit
+     sqlite3_malloc64 i bezpieczny cast do int nMemory/iMemory). Wieksze ->
+     fallback do relinku w miejscu.
+
+  5. Compile-time asserty layoutu w C (Rust zaklada je na sztywno):
+       sizeof(SorterRecord)==16
+       offsetof(SorterRecord,u.pNext)==8
+     Zmiana ABI na jakiejs platformie zepsuje BUILD, nie pamiec w runtime.
+
+Po hardeningu: 3 verify + 12 testow anty-minowych IDENTICAL, zero crashy,
+bench 50M bez regresji (8.66 / 9.39 / 11.54 s).
+
+
+7. Uwagi / dalsze kroki
 =======================
 
   - Pozostaly "podloga" ~9s to skan tabeli + budowa rekordow sortera
