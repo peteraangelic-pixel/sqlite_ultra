@@ -7,15 +7,16 @@ Cel: przepuścić wersję ULTRA przez oficjalne testy TCL SQLite (`testfixture`)
 
 Zbudowano `testfixture` (stock i ULTRA) i uruchomiono podzbiór:
 
-| Test            | STOCK 3.51.1 | ULTRA (gather-hardened) |
-|-----------------|-------------|--------------------------|
-| `orderby1.test` | 0/65 błędów | **0/65 błędów** ✓        |
-| `sort.test`     | 0/96 błędów | **12/96 błędów** ✗       |
+| Test            | STOCK 3.51.1 | ULTRA (przed fixem) | ULTRA (po fixie) |
+|-----------------|-------------|----------------------|-------------------|
+| `orderby1.test` | 0/65        | 0/65 ✓               | 0/65 ✓            |
+| `sort.test`     | 0/96        | **12/96** ✗          | **0/96** ✓        |
 
-**KRYTYCZNE:** `sort.test` wykrył, że **ULTRA nie sortuje kolumn REAL/float** —
-`ORDER BY <kol REAL>` zwraca wiersze w kolejności wstawiania (patrz
-`known_issues` niżej). INTEGER i TEXT działają. Lokalny anti-mine suite tego nie
-złapał, bo test float używał danych już posortowanych — oficjalny suite złapał.
+`sort.test` wykrył, że ULTRA nie sortował kolumn REAL/float (zwracał kolejność
+wstawiania). **NAPRAWIONE** (patrz `known_issues`). Po fixie ULTRA przechodzi też
+select1 (192), select4 (124), where (318), sort2, orderby2/4, minmax2 — wszystkie
+0 błędów. Lokalny anti-mine suite tego nie łapał (test float miał dane już
+posortowane) — oficjalny suite złapał; `run_tests.sh` już poprawiony.
 
 ## Wymagania i jak je spełniono
 
@@ -100,14 +101,25 @@ Wyjście kończy się linią `N errors out of M tests`.
 
 ## known_issues (znalezione przez suite)
 
-**BUG-REAL-SORT (krytyczny):** `ORDER BY <kolumna REAL>` w wersji ULTRA zwraca
-wiersze w kolejności wstawiania zamiast posortowanej. Powtarzalne na standalone
-`sqlite3_ultra_gather.exe` dla N od 8 do 3000, single- i multi-column, dla
-wartości fractional i całkowitych w kolumnie REAL. INTEGER i TEXT sortują się
-poprawnie. Przyczyna leży w którejś z 17 modyfikacji "ultra" w `sqlite3.c`
-(ścieżka ogólnego komparatora rekordów dla typu serial 7 / float), niezależnie
-od nowej ścieżki gather. Wymaga poprawki w `sqlite3.c` (poza zakresem tego
-zadania — nie wolno było ruszać sqlite3.c/lib.rs).
+**BUG-REAL-SORT — NAPRAWIONY.** `ORDER BY <kolumna REAL>` zwracał kolejność
+wstawiania. Przyczyna: w `sqlite3VdbeRecordCompareWithSkip` (ogólny komparator
+rekordów, używany dla typów nie-integer) wcześniejszy "ultra" refaktor
+branchless źle postawił nawiasy w gałęzi REAL vs REAL (serial type 7):
+
+```c
+if( serialGet7(&aKey1[d1], &mem1) ){
+  rc = -1;  /* mem1 is a NaN */
+  rc = (mem1.u.r > pRhs->u.r) - (mem1.u.r < pRhs->u.r);  // porownanie WEWNATRZ if(NaN)
+}else{
+  assert( rc==0 );   // normalny float: rc zostaje 0 -> wszystko "rowne"
+}
+```
+
+`serialGet7` zwraca true tylko dla NaN — więc dla normalnego floata szło do
+`else` z samym `assert(rc==0)`, rc zostawał 0, brak sortowania. Fix: przywrócono
+formę stockową (porównanie w gałęzi non-NaN). Diagnoza: `getenv("ULTRA_DBG")`
+pokazało `typeMask=0 -> GENERAL` (dobry komparator) ale `rc=0` dla różnych
+floatów. Po fixie: sort.test 0/96, run_tests.sh 22/22, bench 50M bez regresji.
 
 Test lokalny łapiący ten bug dodano do `run_tests.sh` (przypadki "REAL sort").
 

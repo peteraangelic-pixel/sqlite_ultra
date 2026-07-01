@@ -91638,8 +91638,11 @@ SQLITE_PRIVATE int sqlite3VdbeRecordCompareWithSkip(
         if( serial_type==7 ){
           if( serialGet7(&aKey1[d1], &mem1) ){
             rc = -1;  /* mem1 is a NaN */
-        rc = (mem1.u.r > pRhs->u.r) - (mem1.u.r < pRhs->u.r);
-		  }else{
+          }else if( mem1.u.r<pRhs->u.r ){
+            rc = -1;
+          }else if( mem1.u.r>pRhs->u.r ){
+            rc = +1;
+          }else{
             assert( rc==0 );
           }
         }else{
