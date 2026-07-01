@@ -1,0 +1,127 @@
+SQLite Ultra - raport zmian Claude Code (gather-compaction)
+Data: 2026-07-01
+
+Artefakty finalne:
+
+  sqlite3_ultra_gather.exe      (poprawny + szybki, deliverable)
+  libsqlite_ultra_gather.a      (statyczna biblioteka Rust)
+
+Zrodla zmienione (kopia Claude, folder "Sqlite - Claude Code"):
+
+  lib.rs
+  sqlite3.c
+
+Zlota wersja (fastest-baseline-2025 / sqlite3_ultra_restore.exe) NIE zostala
+ruszona.
+
+
+1. Diagnoza (najwazniejsze)
+===========================
+
+Wbrew wczesniejszej narracji, sortowanie w Rust NIE bylo waskim gardlem.
+Instrumentacja faz (env ULTRA_TIMING=1) na 50M pokazala dla ORDER BY b:
+
+  Rust decode+collect = 0.5s
+  Rust par_sort       = 0.35s
+  Rust writeback      = 0.04s
+  C build ppArr       = 0.6s
+  C relink            = 0.3s
+  -------------------------------
+  cala reszta (~28s)  = poza sortem
+
+Czyli sort 50M liczb zajmowal ~0.85s. Reszta ~28s ginela w skanie tabeli,
+budowie rekordow sortera i przede wszystkim w JEDNOWATKOWEJ ITERACJI WYJSCIA.
+
+Kluczowe porownanie:
+  ORDER BY a (klucz juz posortowany) = 10.6s
+  ORDER BY b (klucz losowy)          = 30s
+Skan i insert sa identyczne dla a i b. Roznica ~19s to WYLACZNIE koszt
+odczytu 50M rekordow w kolejnosci posortowanej, gdy fizycznie leza w pamieci
+w kolejnosci losowej -> ciagle cache-missy.
+
+Dlaczego zlota wersja byla szybka: jej decode_sqlite_int czytalo klucz pod
+offsetem 0 (naglowek SorterRecord = prawie stale smieci), wiec par_sort
+prawie nic nie robil i rekordy zostawaly w ~kolejnosci wstawiania ->
+odczyt sekwencyjny. Szybka, ale niepoprawna (verify_ties padalo).
+
+
+2. Rozwiazanie: rownolegly gather-compaction
+============================================
+
+lib.rs - nowe funkcje:
+
+  ultra_gather_sorted(pp, len, new_buf)
+    - po posortowaniu ppArr, RÓWNOLEGLE (rayon) kopiuje kazdy rekord
+      (16B naglowek + nVal danych) do nowego, ciaglego bufora w kolejnosci
+      posortowanej i przepina u.pNext sekwencyjnie
+    - random-access placony raz, ale rownolegle (~0.35s na 50M), zamiast
+      szeregowo w iteracji wyjscia (~19s)
+
+  ultra_sort_addr(pp, len)
+    - rownolegly sort tablicy wskaznikow po ADRESIE
+
+sqlite3.c - w vdbeSorterSort (sciezka ultra, tylko gdy bUsePMA==0):
+
+  - rozmiar nowego bufora liczony ZA DARMO w petli budujacej ppArr
+    (nVal jest w tej samej linii cache co pNext)
+  - alokacja newMem = sqlite3_malloc64(totalSize)
+  - ultra_gather_sorted(...) wypelnia newMem
+  - zwolnienie starych rekordow:
+      * tryb masowy (aMemory!=0): jeden sqlite3_free(bloku)
+      * tryb per-rekord (aMemory==0, wymuszony przez temp_store=MEMORY):
+        najpierw ultra_sort_addr(ppArr) -> free w kolejnosci adresow
+        (cache-friendly dla alokatora: 14s -> ~2s)
+  - pList->aMemory = newMem; pList->pList = newMem
+  - jesli malloc sie nie uda lub bUsePMA!=0 -> stary relink w miejscu (fallback)
+
+Dlaczego temp_store=MEMORY ma znaczenie: warunek if(!sqlite3TempInMemory)
+w init sortera pomija masowy bufor aMemory, wiec kazdy z 50M rekordow jest
+alokowany osobno i rozrzucony po stercie. Stad zarowno wolny odczyt, jak i
+wolne zwalnianie.
+
+
+3. Poprawnosc
+=============
+
+Identyczne z oryginalnym sqlite3.exe:
+
+  verify_order.sql   IDENTICAL
+  verify_ties.sql    IDENTICAL
+  verify_mixed.sql   IDENTICAL
+  50M ORDER BY b,c,a (5M wierszy, md5) IDENTICAL
+
+Zachowane zalozenia bezpieczenstwa:
+  - brak wolania pTask->xCompare z Rust
+  - guard bStable
+  - fallback do oryginalnego sortera SQLite dla nieobslugiwanych przypadkow
+  - gather tylko dla finalnego odczytu w pamieci (bUsePMA==0), z fallbackiem
+
+
+4. Benchmark 50M (bench_memory.sql, in-memory)
+==============================================
+
+  Wersja                       a DESC   b       c,b,a    poprawna?
+  oryginal SQLite              11.72    39.53   56.01    tak
+  zlota (restore)               8.46     8.74    9.72    NIE
+  predecode fixed (Codex)       9.42    24.10   27.27    tak
+  gather (ta wersja)            8.85     9.49   11.78    tak
+
+  ORDER BY b:     24.10s -> 9.49s
+  ORDER BY c,b,a: 27.27s -> 11.78s
+
+Cel z briefingu (b: 9-12s, c,b,a: 10-15s) osiagniety, przy pelnej poprawnosci.
+
+
+5. Uwagi / dalsze kroki
+=======================
+
+  - Pozostaly "podloga" ~9s to skan tabeli + budowa rekordow sortera
+    (identyczne jak w oryginale, ~granica tego podejscia).
+  - Instrumentacja czasow zostawiona za env ULTRA_TIMING (zero kosztu, gdy
+    nieustawiona) - przydatna do dalszego profilowania.
+  - Build:
+      export PATH="/c/msys64/mingw64/bin:$PATH"
+      cargo build --release --offline
+      gcc -O3 -mavx2 sqlite3.c shell.c target/release/libsqlite_ultra.a \
+        -o sqlite3_ultra_gather.exe -lpthread -lws2_32 -ladvapi32 -lbcrypt \
+        -luserenv -lntdll

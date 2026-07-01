@@ -20,3 +20,37 @@ verify*.db
 huge_*.db
 
 /target
+
+# Build outputs
+target/
+*.exe
+*.dll
+*.a
+*.o
+
+# Databases / benchmark outputs
+*.db
+*.csv
+*.out
+*.err
+*.log
+*.tmp
+
+# SQLite benchmark artifacts
+sqlite-amalgamation-3510100/*.db
+sqlite-amalgamation-3510100/*.csv
+sqlite-amalgamation-3510100/*.out
+sqlite-amalgamation-3510100/*.err
+sqlite-amalgamation-3510100/*.exe
+
+# Snapshots / temporary work folders
+snapshot*/
+snapshot_*/
+Sqlite - Claude Code/snapshot*/
+Sqlite - Claude Code/testtmp/
+Sqlite - Claude Code/*.db
+Sqlite - Claude Code/*.csv
+Sqlite - Claude Code/*.out
+Sqlite - Claude Code/*.err
+Sqlite - Claude Code/*.exe
+Sqlite - Claude Code/*.a

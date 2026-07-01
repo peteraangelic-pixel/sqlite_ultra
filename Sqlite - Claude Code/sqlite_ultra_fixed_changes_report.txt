@@ -1,0 +1,359 @@
+SQLite Ultra - finalny raport zmian Codexa
+Data: 2026-07-01
+
+Artefakty finalne:
+
+  sqlite3_ultra_fixed.exe
+  libsqlite_ultra_fixed.a
+
+Cel zmian:
+
+  Zachowac poprawność z poprzedniej wersji fixed:
+
+  - verify_order.sql identical
+  - verify_ties.sql identical
+  - verify_mixed.sql identical
+  - brak callbacka SQLite comparatora z Rust
+  - fallback do oryginalnego sortera SQLite dla przypadkow nieobslugiwanych
+
+  Oraz odzyskac czesc wydajnosci przez predekodowanie kluczy przed sortowaniem.
+
+
+Problem w wersji wejsciowej
+===========================
+
+Szybka wersja SQLite Ultra miala w sqlite3.c sciezke:
+
+  if( pTask->pSorter->typeMask == SORTER_TYPE_INTEGER ){
+    ultra_sort_integers((void**)ppArr, nElem, desc);
+  }
+
+Ta sciezka sortowala praktycznie tylko po pierwszym INTEGER key.
+
+Dlatego:
+
+  ORDER BY b
+
+bylo bardzo szybkie, a:
+
+  ORDER BY c,b,a
+
+wygladalo poprawnie w benchmarku, bo c bylo prawie unikalne.
+
+Ale:
+
+  ORDER BY b,c,a
+
+z wieloma powtorkami b bylo niepoprawne, bo remisy nie byly rozstrzygane po c
+i a. Test verify_ties.sql wykrywal roznice.
+
+
+Zmiany w lib.rs
+===============
+
+1. Poprawne dekodowanie rekordu SQLite
+--------------------------------------
+
+Dodane funkcje:
+
+  read_sqlite_varint(...)
+  sqlite_serial_len(...)
+  decode_sqlite_int_value(...)
+  decode_sqlite_int_keys<const N: usize>(...)
+
+Nowa funkcja decode_sqlite_int_keys dekoduje pierwsze N kluczy INTEGER z rekordu
+SQLite w jednym przejsciu:
+
+  - czyta header-size jako varint
+  - czyta serial type kazdego pola jako varint
+  - liczy offset wartosci pola
+  - odczytuje integer signed/unsigned zgodnie z formatem SQLite
+  - zwraca None, jesli ktorykolwiek klucz nie jest integerem lub dekodowanie sie nie uda
+
+Obslugiwane integer serial types:
+
+  1, 2, 3, 4, 5, 6, 8, 9
+
+Typy REAL/TEXT/BLOB/NULL/mieszane nie sa przyspieszane ta sciezka. Wtedy Rust
+zwraca 0 i C robi fallback do oryginalnego SQLite.
+
+
+2. Predekodowane struktury sortowania
+-------------------------------------
+
+Dodane zwarte struktury:
+
+  Keyed1 { k0, ptr }
+  Keyed2 { k0, k1, ptr }
+  Keyed3 { k0, k1, k2, ptr }
+
+Dodane funkcje:
+
+  sort_keyed1(...)
+  sort_keyed2(...)
+  sort_keyed3(...)
+
+Zasada:
+
+  - kazdy rekord SQLite jest dekodowany raz do Keyed1/2/3
+  - sortowanie porownuje juz tylko i64 w strukturze
+  - comparator nie dekoduje rekordow SQLite
+
+To zastapilo poprzednia wolniejsza wersje, ktora przy remisach dekodowala pola
+w comparatorze.
+
+
+3. Obsluga flag ASC/DESC per kolumna
+------------------------------------
+
+Dodane funkcje:
+
+  is_desc(...)
+  apply_sort_flag(...)
+  cmp_key2(...)
+  cmp_key3(...)
+
+Kazda kolumna ma osobna flage sortowania z SQLite:
+
+  KEYINFO_ORDER_DESC = 0x01
+
+Dlatego dzialaja przypadki:
+
+  ORDER BY b DESC, c ASC, a ASC
+  ORDER BY b ASC, c DESC, a ASC
+  ORDER BY b DESC, c DESC, a DESC
+
+Potwierdzone testem verify_mixed.sql.
+
+
+4. ultra_sort_integers(...)
+---------------------------
+
+Jedno-kluczowa funkcja tez zostala przepieta na Keyed1:
+
+  ultra_sort_integers(...) -> sort_keyed1(...)
+
+To realizuje zalozenie:
+
+  nKey == 1 -> Vec<Keyed1 { k0, ptr }>
+
+
+5. ultra_sort_multi_integers(...)
+---------------------------------
+
+Eksportowana funkcja:
+
+  ultra_sort_multi_integers(
+    ptr: *mut *mut u8,
+    len: usize,
+    n_key: usize,
+    sort_flags: *const u8
+  ) -> i32
+
+W finalnej wersji:
+
+  n_key == 1 -> sort_keyed1
+  n_key == 2 -> sort_keyed2
+  n_key == 3 -> sort_keyed3
+  inny n_key -> return 0, fallback do SQLite
+
+Jesli jakikolwiek klucz nie jest integerem:
+
+  return 0
+
+i C wraca do oryginalnego SQLite sorter.
+
+
+6. Brak callbacka SQLite comparatora z Rust
+-------------------------------------------
+
+Nie jest wolany:
+
+  pTask->xCompare
+
+z Rust/Rayon.
+
+Wczesniejszy eksperyment z callbackiem SQLite jako tie-breakerem konczyl sie
+access violation na Windows. Finalna wersja tego nie robi.
+
+
+Zmiany w sqlite3.c
+==================
+
+1. Dodane pole bStable
+----------------------
+
+W VdbeSorter dodano:
+
+  u8 bStable;
+
+Ustawiane w sqlite3VdbeSorterInit:
+
+  pSorter->bStable = (u8)(nField && nWorker==0);
+
+Cel:
+
+  - jesli SQLite potrzebuje stabilnego sortowania, nie uzywamy niestabilnej
+    ultra-sciezki Rustowej
+  - taki przypadek wraca do oryginalnego sortera SQLite
+
+
+2. Zmieniona sciezka w vdbeSorterSort(...)
+------------------------------------------
+
+C deklaruje:
+
+  extern void ultra_sort_integers(void **ptr, size_t len, int descending);
+  extern int ultra_sort_multi_integers(
+    void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
+  );
+
+Warunek wejscia w Rust:
+
+  pTask->pSorter->bStable == 0
+  pTask->pSorter->typeMask == SORTER_TYPE_INTEGER
+
+Dla jednego klucza:
+
+  ultra_sort_integers(...)
+
+Dla wielu kluczy:
+
+  ultra_sort_multi_integers(..., nKey, aSortFlags)
+
+Jesli Rust zwroci 1:
+
+  - ppArr jest przepinane do listy SorterRecord
+  - vdbeSorterSort wraca bez starego merge sortu
+
+Jesli Rust zwroci 0:
+
+  - ppArr jest zwalniane
+  - kod spada do oryginalnego merge sortu SQLite
+
+
+Build
+=====
+
+Rust:
+
+  cargo build --release --offline
+
+Wynik:
+
+  Finished release OK
+
+C / exe:
+
+  gcc -O3 -mavx2 sqlite3.c shell.c target\release\libsqlite_ultra.a ^
+    -o sqlite3_ultra_hybrid.exe -lpthread -lws2_32 -ladvapi32 -lbcrypt -luserenv -lntdll
+
+Uwagi:
+
+  - wymagane bylo -mavx2, bo sqlite3.c uzywa AVX2
+  - wymagane bylo dodanie C:\msys64\mingw64\bin do PATH, zeby cc1.exe widzial DLL-e
+
+
+Testy poprawnosci
+=================
+
+Na finalnym sqlite3_ultra_hybrid.exe / sqlite3_ultra_fixed.exe:
+
+  verify_order.sql:
+    ORDER OK - identical
+
+  verify_ties.sql:
+    TIES OK - identical
+
+  verify_mixed.sql:
+    MIXED OK - identical
+
+verify_mixed.sql obejmuje:
+
+  ORDER BY b DESC, c ASC, a ASC
+  ORDER BY b ASC, c DESC, a ASC
+  ORDER BY b DESC, c DESC, a DESC
+
+
+Benchmark 2M
+============
+
+Na predecode final:
+
+  ORDER BY a DESC: 0.345897 s
+  ORDER BY b:      0.563198 s
+  ORDER BY c,b,a:  0.650890 s
+
+Poprzednia poprawna wersja bez predecode miala dla trzeciego sortu okolo:
+
+  0.91 s
+
+Czyli predecode pomaga szczegolnie przy multi-key.
+
+
+Benchmark 50M
+=============
+
+Finalny bench_memory.sql na sqlite3_ultra_fixed.exe:
+
+  ORDER BY a DESC:
+    real 9.419101
+    user 8.984375
+    sys  2.390625
+
+  ORDER BY b:
+    real 24.096543
+    user 26.015625
+    sys  3.562500
+
+  ORDER BY c,b,a:
+    real 27.268801
+    user 36.078125
+    sys  4.125000
+
+
+Porownanie
+==========
+
+Zlota szybka, ale niepoprawna wersja:
+
+  okolo 8.46 / 8.74 / 9.72 s
+
+Poprzednia poprawna wersja Codexa bez predecode:
+
+  okolo 8.79 / 23.16 / 32.98 s
+
+Finalna poprawna wersja z predecode:
+
+  okolo 9.42 / 24.10 / 27.27 s
+
+Oryginalny SQLite z podanych wynikow:
+
+  okolo 11.72 / 39.53 / 56.01 s
+
+
+Wniosek
+=======
+
+Predecode poprawil ORDER BY c,b,a:
+
+  32.98 s -> 27.27 s
+
+Ale nie odzyskal zlotej wydajnosci dla ORDER BY b:
+
+  zlota wersja: okolo 8.7 s
+  final fixed: okolo 24.1 s
+
+To sugeruje, ze zlota wersja robila bardzo agresywny skrot, ktory nie zachowuje
+pelnej semantyki rekordu SQLite. Finalna wersja jest poprawniejsza, ale nadal
+nie nadaje sie jako bezposredni zamiennik zlotej wersji, jesli priorytetem jest
+benchmark 8-10 s.
+
+Rekomendacja:
+
+  - nie nadpisywac zlotej wersji
+  - traktowac sqlite3_ultra_fixed.exe jako correctness/reference experiment
+  - kolejna optymalizacja powinna skupic sie na szybszym dekodowaniu pierwszego
+    klucza i/lub specjalnej sciezce dla konkretnego formatu rekordow z bench_memory.sql
+  - nie wracac do callbacka SQLite comparatora z Rust
+

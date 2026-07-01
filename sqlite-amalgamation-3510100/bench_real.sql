@@ -1,0 +1,15 @@
+CREATE TABLE t(a INTEGER, b TEXT, c REAL);
+WITH RECURSIVE cnt(x) AS (
+  SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<1000000
+)
+INSERT INTO t SELECT x, hex(randomblob(8)), random()*1.0/9223372036854775807 FROM cnt;
+
+-- Test 1: ORDER BY
+.timer on
+SELECT count(*) FROM (SELECT * FROM t ORDER BY a DESC);
+
+-- Test 2: ORDER BY z tekstem  
+SELECT count(*) FROM (SELECT * FROM t ORDER BY b);
+
+-- Test 3: GROUP BY
+SELECT a%100, count(*) FROM t GROUP BY a%100;

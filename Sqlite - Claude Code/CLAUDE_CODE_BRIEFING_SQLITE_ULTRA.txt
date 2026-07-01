@@ -1,0 +1,438 @@
+SQLite Ultra - briefing dla Claude Code
+Data: 2026-07-01
+
+Cel tego pliku
+==============
+
+Ten plik ma dac Claude Code pelny kontekst projektu bez recznego opowiadania
+historii. W folderze projektu sa zrodla SQLite amalgamation, Rustowa biblioteka
+sortowania i kilka exe/db/csv z testow.
+
+Najwazniejsze:
+
+  - byla bardzo szybka wersja SQLite Ultra, ale miala blad poprawnosci ORDER BY
+  - Codex zrobil wersje poprawniejsza, z fallbackiem i predekodowaniem kluczy
+  - poprawna wersja przechodzi testy, ale jest wolniejsza niz golden baseline
+  - nie nadpisywac golden baseline w ciemno
+
+
+Najwazniejsze pliki
+===================
+
+Zrodla:
+
+  sqlite3.c
+  shell.c
+  lib.rs
+  Cargo.toml
+  Cargo.lock
+
+Artefakty:
+
+  sqlite3.exe
+    Oryginalny SQLite CLI baseline.
+
+  sqlite3_ultra_restore.exe
+    Odtworzona bardzo szybka wersja / golden-ish baseline.
+    Jest szybka, ale niepoprawna dla ORDER BY z remisami.
+
+  sqlite3_ultra_fixed.exe
+    Wersja Codexa po poprawkach correctness + fallback + predecode.
+    Poprawniejsza, ale wolniejsza.
+
+  libsqlite_ultra_fixed.a
+    Statyczna biblioteka Rust dla sqlite3_ultra_fixed.exe.
+
+Raport:
+
+  sqlite_ultra_fixed_changes_report.txt
+    Szczegolowy raport zmian Codexa, testow i benchmarkow.
+
+Testy:
+
+  bench_memory.sql
+  verify_order.sql
+  verify_ties.sql
+  verify_mixed.sql
+
+
+Historia problemu
+=================
+
+1. Golden / fast baseline
+-------------------------
+
+Uzytkownik mial bardzo szybka wersje SQLite Ultra. Benchmark:
+
+  ./sqlite3_ultra_restore.exe mem_ultra.db < bench_memory.sql
+
+Wyniki z rozmowy:
+
+  ORDER BY a DESC: okolo 8.46 s
+  ORDER BY b:      okolo 8.74 s
+  ORDER BY c,b,a:  okolo 9.72 s
+
+Dla porownania oryginalny SQLite:
+
+  ./sqlite3.exe mem_ultra.db < bench_memory.sql
+
+Wyniki z rozmowy:
+
+  ORDER BY a DESC: okolo 11.72 s
+  ORDER BY b:      okolo 39.53 s
+  ORDER BY c,b,a:  okolo 56.01 s
+
+Problem:
+
+  Szybka wersja sortowala praktycznie tylko po pierwszym INTEGER key.
+
+W sqlite3.c szybka sciezka wygladala koncepcyjnie tak:
+
+  if( pTask->pSorter->typeMask == SORTER_TYPE_INTEGER ){
+    ultra_sort_integers((void**)ppArr, nElem, desc);
+  }
+
+To dziala dla:
+
+  ORDER BY b
+
+i wyglada dobrze dla:
+
+  ORDER BY c,b,a
+
+jesli c jest prawie unikalne.
+
+Ale psuje:
+
+  ORDER BY b,c,a
+
+gdy b ma duzo remisow, bo nie rozstrzyga ich po c i a.
+
+
+2. Test ujawniajacy blad
+------------------------
+
+verify_ties.sql:
+
+  CREATE TABLE t(a INTEGER, b INTEGER, c INTEGER);
+  INSERT:
+    b = x % 100
+    c = (x / 100) % 100
+  SELECT a,b,c FROM t ORDER BY b,c,a;
+
+Oczekiwane:
+
+  Wynik ultra powinien byc identyczny z sqlite3.exe.
+
+Stan szybkiej wersji:
+
+  verify_order.sql: identical
+  verify_ties.sql: DIFFERENCE
+
+Wniosek:
+
+  Golden baseline jest cenny wydajnosciowo, ale nie jest poprawnym ogolnym
+  zamiennikiem SQLite ORDER BY dla wielokolumnowych sortow z remisami.
+
+
+Praca Codexa
+============
+
+Codex zrobil eksperymentalna wersje:
+
+  sqlite3_ultra_fixed.exe
+
+Zalozenia:
+
+  - nie wolac SQLite comparator callback z Rust
+  - zachowac fallback do oryginalnego SQLite dla nieobslugiwanych przypadkow
+  - poprawic remisy dla integerowego ORDER BY
+  - zachowac bStable guard w C, zeby nie przejac przypadkow wymagajacych
+    stabilnego sortowania
+
+
+Co zostalo zmienione w sqlite3.c
+================================
+
+1. Dodano pole w VdbeSorter:
+
+  u8 bStable;
+
+2. Ustawianie w sqlite3VdbeSorterInit:
+
+  pSorter->bStable = (u8)(nField && nWorker==0);
+
+3. W vdbeSorterSort ultra-sciezka jest uzywana tylko gdy:
+
+  pTask->pSorter->bStable == 0
+  pTask->pSorter->typeMask == SORTER_TYPE_INTEGER
+
+4. C deklaruje funkcje Rust:
+
+  extern void ultra_sort_integers(void **ptr, size_t len, int descending);
+  extern int ultra_sort_multi_integers(
+    void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
+  );
+
+5. Dla nKey > 1 C wola:
+
+  ultra_sort_multi_integers(..., nKey, aSortFlags)
+
+Jesli Rust zwroci 1:
+
+  - lista SorterRecord jest przepinana wedlug posortowanej tablicy pointerow
+
+Jesli Rust zwroci 0:
+
+  - ppArr jest zwalniane
+  - kod spada do oryginalnego merge sortu SQLite
+
+
+Co zostalo zmienione w lib.rs
+=============================
+
+1. Dekodowanie rekordu SQLite
+-----------------------------
+
+Dodano:
+
+  read_sqlite_varint(...)
+  sqlite_serial_len(...)
+  decode_sqlite_int_value(...)
+  decode_sqlite_int_keys<const N: usize>(...)
+
+decode_sqlite_int_keys:
+
+  - czyta header-size jako varint
+  - czyta serial types jako varinty
+  - liczy offsety wartosci
+  - dekoduje pierwsze N integerowych kluczy
+  - zwraca None, jesli ktorykolwiek klucz nie jest integerem
+
+Obslugiwane serial types:
+
+  1, 2, 3, 4, 5, 6, 8, 9
+
+Nieobslugiwane typy:
+
+  NULL, REAL, TEXT, BLOB, mixed type
+
+Wtedy Rust zwraca 0 i C robi fallback.
+
+
+2. Predecode key structs
+------------------------
+
+Dodano:
+
+  Keyed1 { k0, ptr }
+  Keyed2 { k0, k1, ptr }
+  Keyed3 { k0, k1, k2, ptr }
+
+Dodano:
+
+  sort_keyed1(...)
+  sort_keyed2(...)
+  sort_keyed3(...)
+
+Kazdy rekord jest dekodowany raz przed sortowaniem. Comparator sortu porownuje
+juz tylko i64 z Keyed1/2/3.
+
+To zastapilo wolniejszy wariant, ktory dekodowal SQLite record wewnatrz
+comparatora dla remisow.
+
+
+3. Flagi sortowania ASC/DESC
+----------------------------
+
+Dodano:
+
+  is_desc(...)
+  apply_sort_flag(...)
+  cmp_key2(...)
+  cmp_key3(...)
+
+Obslugiwane sa osobne kierunki sortowania per kolumna:
+
+  ORDER BY b DESC, c ASC, a ASC
+  ORDER BY b ASC, c DESC, a ASC
+  ORDER BY b DESC, c DESC, a DESC
+
+Potwierdzone verify_mixed.sql.
+
+
+4. Eksportowane funkcje Rust
+----------------------------
+
+ultra_sort_integers:
+
+  - nKey == 1
+  - uzywa sort_keyed1
+  - sortuje po k0 ASC/DESC
+
+ultra_sort_multi_integers:
+
+  - nKey == 1 -> sort_keyed1
+  - nKey == 2 -> sort_keyed2
+  - nKey == 3 -> sort_keyed3
+  - inny nKey -> return 0, fallback do SQLite
+
+Nie wolac pTask->xCompare z Rust.
+
+Wczesniejszy eksperyment z callbackiem SQLite jako tie-breakerem skonczyl sie
+access violation na Windows.
+
+
+Build commands
+==============
+
+Rust:
+
+  cargo build --release --offline
+
+C / exe:
+
+  gcc -O3 -mavx2 sqlite3.c shell.c target\release\libsqlite_ultra.a ^
+    -o sqlite3_ultra_hybrid.exe -lpthread -lws2_32 -ladvapi32 -lbcrypt -luserenv -lntdll
+
+Uwagi:
+
+  - dodac C:\msys64\mingw64\bin do PATH, inaczej cc1.exe moze nie widziec DLL-i
+  - -mavx2 jest wymagane, bo sqlite3.c uzywa AVX2
+
+
+Testy poprawnosci
+=================
+
+Finalna wersja Codexa:
+
+  sqlite3_ultra_fixed.exe
+
+przeszla:
+
+  verify_order.sql:
+    ORDER OK - identical
+
+  verify_ties.sql:
+    TIES OK - identical
+
+  verify_mixed.sql:
+    MIXED OK - identical
+
+verify_mixed.sql sprawdza:
+
+  ORDER BY b DESC, c ASC, a ASC
+  ORDER BY b ASC, c DESC, a ASC
+  ORDER BY b DESC, c DESC, a DESC
+
+
+Benchmark finalny Codexa
+========================
+
+bench_memory.sql na sqlite3_ultra_fixed.exe:
+
+  ORDER BY a DESC:
+    real 9.419101
+    user 8.984375
+    sys  2.390625
+
+  ORDER BY b:
+    real 24.096543
+    user 26.015625
+    sys  3.562500
+
+  ORDER BY c,b,a:
+    real 27.268801
+    user 36.078125
+    sys  4.125000
+
+Porownanie:
+
+  Golden fast baseline, ale niepoprawny:
+    okolo 8.46 / 8.74 / 9.72 s
+
+  Poprzednia poprawna wersja Codexa bez predecode:
+    okolo 8.79 / 23.16 / 32.98 s
+
+  Finalna poprawna wersja Codexa z predecode:
+    okolo 9.42 / 24.10 / 27.27 s
+
+  Oryginalny SQLite:
+    okolo 11.72 / 39.53 / 56.01 s
+
+
+Interpretacja
+=============
+
+Predecode pomogl dla multi-key:
+
+  ORDER BY c,b,a:
+    32.98 s -> 27.27 s
+
+Ale nie odzyskal golden baseline:
+
+  ORDER BY b:
+    golden okolo 8.7 s
+    fixed/predecode okolo 24.1 s
+
+Czyli:
+
+  - correctness jest duzo lepszy
+  - fallback jest bezpieczniejszy
+  - CPU uzywa wielu rdzeni
+  - ale wydajnosc nie jest jeszcze wystarczajaca, by zastapic golden baseline
+
+
+Rekomendacje dla Claude Code
+============================
+
+1. Nie nadpisuj golden baseline.
+
+sqlite3_ultra_restore.exe / fastest-first-key-baseline traktowac jako cenny
+punkt odniesienia wydajnosciowego, ale niepoprawny dla remisow.
+
+2. Nie wracaj do pTask->xCompare z Rust.
+
+To crashowalo na Windows.
+
+3. Zachowaj:
+
+  - bStable guard
+  - fallback return 0 dla nieintegerowych/nieobslugiwanych przypadkow
+  - verify_order/verify_ties/verify_mixed jako minimalne testy correctness
+
+4. Glowny problem do dalszej optymalizacji:
+
+  ORDER BY b nadal jest za wolne:
+
+    24.1 s vs golden 8.7 s
+
+5. Mozliwe kierunki:
+
+  - znalezc, dlaczego golden decode pierwszego klucza byl tak szybki
+  - sprawdzic, czy stary decode czytal inny offset, ale przypadkiem dawal
+    poprawny porzadek dla benchmarku
+  - dodac bardzo waska fast path dla konkretnego formatu rekordow z bench_memory.sql
+  - zmniejszyc ruch pamieci przy Vec<Keyed1/2/3>
+  - rozwazyc sortowanie pointerow z osobna tablica kluczy, bez kopiowania duzych struktur
+  - sprofilowac czas: decode vs collect vs par_sort vs writeback
+
+6. Warunek akceptacji nowej wersji:
+
+  Musi przejsc:
+
+    verify_order.sql identical
+    verify_ties.sql identical
+    verify_mixed.sql identical
+
+  I powinna zejsc znaczaco blizej golden baseline, najlepiej:
+
+    ORDER BY b:      9-12 s
+    ORDER BY c,b,a:  10-15 s
+
+  Jesli zostaje w okolicach:
+
+    24 / 27 s
+
+  to jest poprawnosciowy eksperyment, ale nie glowny nastepca golden baseline.
+

@@ -1,0 +1,8 @@
+PRAGMA temp_store = MEMORY;
+CREATE TABLE t(a INTEGER, b INTEGER, c INTEGER);
+WITH RECURSIVE cnt(x) AS (
+  SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<=3000
+)
+INSERT INTO t SELECT x, x % 10, (x / 10) % 10 FROM cnt;
+.mode csv
+SELECT a,b,c FROM t ORDER BY b,c,a;
