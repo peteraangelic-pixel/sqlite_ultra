@@ -287,6 +287,129 @@ pub extern "C" fn ultra_sort_multi_integers(
     })
 }
 
+/// One record of the text fast path: the first 16 key bytes are inlined as a
+/// big-endian u128 so most comparisons are a single integer compare instead of
+/// a memcmp through a randomly-scattered record (same idea as inlining i64s on
+/// the integer path). `ptr`/`len` locate the full key for the rare prefix tie.
+#[derive(Clone, Copy)]
+struct KeyedText {
+    prefix: u128,
+    bytes: usize,
+    len: usize,
+    rec: usize,
+}
+
+const TEXT_PREFIX_LEN: usize = 16;
+
+/// Decode the first record field as a BINARY-collation TEXT key.
+/// Layout (guaranteed by C's typeMask==SORTER_TYPE_TEXT guard, re-checked here
+/// defensively): record data starts at SRVAL_OFFSET; header-size varint, then
+/// the first serial type must be odd and >=13 (TEXT of (t-13)/2 bytes).
+fn decode_text_key(addr: usize) -> Option<KeyedText> {
+    unsafe {
+        let nval = *(addr as *const i32);
+        if nval < 2 {
+            return None;
+        }
+        let nval = nval as usize;
+        let p = (addr + SRVAL_OFFSET) as *const u8;
+        let (hdr, idx) = read_sqlite_varint(p);
+        let hdr = hdr as usize;
+        if idx >= hdr || hdr > nval {
+            return None;
+        }
+        let (t, _) = read_sqlite_varint(p.add(idx));
+        if t < 13 || (t & 1) == 0 {
+            return None;
+        }
+        let len = ((t - 13) / 2) as usize;
+        if hdr + len > nval {
+            return None;
+        }
+        let bytes = p.add(hdr);
+        let mut pre = [0u8; TEXT_PREFIX_LEN];
+        let n = len.min(TEXT_PREFIX_LEN);
+        std::ptr::copy_nonoverlapping(bytes, pre.as_mut_ptr(), n);
+        Some(KeyedText {
+            prefix: u128::from_be_bytes(pre),
+            bytes: bytes as usize,
+            len,
+            rec: addr,
+        })
+    }
+}
+
+/// memcmp-then-length, exactly like SQLite's vdbeSorterCompareText.
+fn cmp_text(a: &KeyedText, b: &KeyedText) -> std::cmp::Ordering {
+    match a.prefix.cmp(&b.prefix) {
+        std::cmp::Ordering::Equal => {
+            if a.len <= TEXT_PREFIX_LEN && b.len <= TEXT_PREFIX_LEN {
+                // Whole keys fit in the (zero-padded) prefix: only length
+                // can still differ ("ab" < "ab\0").
+                a.len.cmp(&b.len)
+            } else {
+                let sa = unsafe { slice::from_raw_parts(a.bytes as *const u8, a.len) };
+                let sb = unsafe { slice::from_raw_parts(b.bytes as *const u8, b.len) };
+                let n = a.len.min(b.len);
+                match sa[..n].cmp(&sb[..n]) {
+                    std::cmp::Ordering::Equal => a.len.cmp(&b.len),
+                    ord => ord,
+                }
+            }
+        }
+        ord => ord,
+    }
+}
+
+/// Sort a pointer array of SorterRecord* whose first key field is TEXT with
+/// BINARY collation (single key field only). Returns 1 on success, 0 to
+/// request fallback. The sort is stable, so records with equal keys keep list
+/// order — byte-identical output to SQLite's own stable merge sort.
+#[unsafe(no_mangle)]
+pub extern "C" fn ultra_sort_text(ptr: *mut *mut u8, len: usize, desc: i32) -> i32 {
+    if len < 2 || ptr.is_null() {
+        return 1;
+    }
+    let t = timing_enabled();
+    let ptr_addr = ptr as usize;
+    get_pool().install(move || -> i32 {
+        let slice = unsafe { slice::from_raw_parts_mut(ptr_addr as *mut usize, len) };
+        let t0 = Instant::now();
+        let keyed: Option<Vec<KeyedText>> =
+            slice.par_iter().map(|&addr| decode_text_key(addr)).collect();
+        let Some(mut keyed) = keyed else {
+            if t {
+                eprintln!("[ultra] text FALLBACK (decode None) n={}", len);
+            }
+            return 0;
+        };
+        // The sorter list is built by prepending, so ppArr is in reverse
+        // insertion order; SQLite's merge emits equal keys in insertion
+        // order. Reverse first so the stable sort reproduces that exactly.
+        keyed.reverse();
+        let t1 = Instant::now();
+        if desc != 0 {
+            keyed.par_sort_by(|a, b| cmp_text(b, a));
+        } else {
+            keyed.par_sort_by(|a, b| cmp_text(a, b));
+        }
+        let t2 = Instant::now();
+        slice.iter_mut().zip(keyed.iter()).for_each(|(out, row)| {
+            *out = row.rec;
+        });
+        if t {
+            eprintln!(
+                "[ultra] text n={} decode+collect={:.3}s sort={:.3}s writeback={:.3}s",
+                len,
+                (t1 - t0).as_secs_f64(),
+                (t2 - t1).as_secs_f64(),
+                t2.elapsed().as_secs_f64()
+            );
+        }
+        1
+    })
+}
+
 /// Physically gather the sorted records into a fresh contiguous buffer so that
 /// SQLite's single-threaded output iteration walks memory sequentially instead
 /// of chasing randomly-scattered records (the real ORDER BY bottleneck).

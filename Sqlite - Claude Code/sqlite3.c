@@ -106638,16 +106638,22 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* Decide up front whether this sort is a candidate for the Rust integer
-  ** fast path. Only then is it worth counting elements and building the
-  ** pointer array; unsupported cases (non-integer / stable / spilling /
-  ** >3 key fields) go straight to SQLite's own merge sort below. */
+  /* Decide up front whether this sort is a candidate for a Rust fast path:
+  ** integer keys (1..3 key fields) or a single TEXT key with the default
+  ** BINARY collation (typeMask==SORTER_TYPE_TEXT already implies BINARY and
+  ** no BIGNULL — see vdbeSorterInit; NULL/BLOB/mixed first fields clear the
+  ** mask in sqlite3VdbeSorterWrite). Only then is it worth counting elements
+  ** and building the pointer array; unsupported cases (stable / spilling /
+  ** other key shapes) go straight to SQLite's own merge sort below. */
   {
     int nKeyField = pTask->pSorter->pKeyInfo->nKeyField;
+    int useUltraInt = ( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
+                     && nKeyField>=1 && nKeyField<=3 );
+    int useUltraText = ( pTask->pSorter->typeMask==SORTER_TYPE_TEXT
+                      && nKeyField==1 );
     int useUltra = ( pTask->pSorter->bStable==0
                   && pTask->pSorter->bUsePMA==0
-                  && pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
-                  && nKeyField>=1 && nKeyField<=3 );
+                  && (useUltraInt || useUltraText) );
     size_t nElem = 0;
     if( useUltra ){
       SorterRecord *pCount = p;
@@ -106673,13 +106679,24 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
         extern int ultra_sort_multi_integers(
           void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
         );
-        /* Single entry point (also for nKeyField==1): returns 1 only if the
-        ** records were actually decoded and sorted, 0 to request fallback. */
-        int ultraSorted = ultra_sort_multi_integers(
-          (void**)ppArr, nElem,
-          (size_t)nKeyField,
-          pTask->pSorter->pKeyInfo->aSortFlags
-        );
+        extern int ultra_sort_text(void **ptr, size_t len, int desc);
+        /* Both entry points return 1 only if the records were actually
+        ** decoded and sorted, 0 to request fallback. For TEXT the DESC test
+        ** mirrors vdbeSorterCompareText: any nonzero aSortFlags[0] reverses
+        ** (BIGNULL is excluded by the typeMask guard in vdbeSorterInit). */
+        int ultraSorted;
+        if( useUltraText ){
+          ultraSorted = ultra_sort_text(
+            (void**)ppArr, nElem,
+            (int)(pTask->pSorter->pKeyInfo->aSortFlags[0]!=0)
+          );
+        }else{
+          ultraSorted = ultra_sort_multi_integers(
+            (void**)ppArr, nElem,
+            (size_t)nKeyField,
+            pTask->pSorter->pKeyInfo->aSortFlags
+          );
+        }
 
         if( ultraSorted ){
           if(_uto) _ut2 = ultra_wall();
