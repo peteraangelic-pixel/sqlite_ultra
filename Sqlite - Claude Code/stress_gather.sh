@@ -379,13 +379,26 @@ h1_payload 230000 gather
 h1_payload 270000 relink
 
 echo "-- H2. realna awaria malloc: PRAGMA hard_heap_limit ------------"
-heaplimit_probe 3000000
+# Opcjonalna (STRESS_HL=1): przy niskim hard_heap_limit czesto padaja
+# WCZESNIEJSZE alokacje (INSERT/ppArr) zanim padnie malloc bufora gather,
+# wiec okno relink bywa waskie lub nie istnieje. Sama galaz relink jest juz
+# deterministycznie kryta przez h1 270k (guard totalSize > 0x7fffff00).
+if [ "${STRESS_HL:-0}" = 1 ]; then
+  heaplimit_probe 3000000
+else
+  echo "   SKIP (ustaw STRESS_HL=1 aby uruchomic sonde; galaz relink kryje h1-270k)"
+fi
 
 echo "-- H3. mem_ultra.db (50M, reuzycie bazy) -----------------------"
 if [ -f mem_ultra.db ]; then
-  run_case_db "h3 mem_ultra 50M b,c,a LIMIT 5M" gather mem_ultra.db \
+  # sorter/gather odpala tylko zapytanie BEZ LIMIT (wrapper count(*));
+  # prefiks z LIMIT idzie efemerycznym b-tree - osobny test poprawnosci md5
+  run_case_db "h3 mem_ultra 50M count-wrapper" gather mem_ultra.db \
     "PRAGMA temp_store=MEMORY;" ".mode csv" \
-    "SELECT a,b,c FROM t ORDER BY b,c,a LIMIT 5000000;"
+    "SELECT count(*) FROM (SELECT a,b,c FROM t ORDER BY b,c,a);"
+  run_case_db "h3 mem_ultra prefix 100k (btree)" fallback mem_ultra.db \
+    "PRAGMA temp_store=MEMORY;" ".mode csv" \
+    "SELECT a,b,c FROM t ORDER BY b,c,a LIMIT 100000;"
 else
   report FAIL "h3 mem_ultra.db" "-" "brak pliku mem_ultra.db"
 fi
@@ -397,10 +410,16 @@ run_case "h4 10M ORDER BY b,c,a" gather "PRAGMA temp_store=MEMORY;" "$TBL$(fill_
 
 h1_payload() { # ROWS EXPECTED  (klucz int + ~8KB TEXT payload)
   local rows="$1" want="$2"
+  # WAZNE: w wyniku musi byc samo `p` (nie length(p) i bez LIMIT):
+  #  - LIMIT calkowicie omija VdbeSorter (efemeryczny b-tree),
+  #  - length(p) jest liczone PRZED sorterem, wiec rekord nioslby maly int
+  #    zamiast 8KB payloadu i totalSize nigdy nie przekroczylby guardu 2GB.
+  # Relink przy 270k sam potwierdza, ze payload jedzie w rekordach.
+  # Koszt: ~2GB stdout na exe (md5 liczone ze strumienia pliku).
   run_case "h1 payload ${rows}x8KB ($want)" "$want" "PRAGMA temp_store=MEMORY;" \
     "CREATE TABLE t(a INTEGER PRIMARY KEY, b INTEGER, p TEXT);" \
     "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<$rows) INSERT INTO t SELECT x, $fullrange_b, replace(hex(zeroblob(4096)),'00',substr('qwzx',1+(x%3),2)) FROM cnt;" \
-    ".mode csv" "SELECT a,b,length(p) FROM t ORDER BY b,a LIMIT 200000;"
+    ".mode csv" "SELECT a,b,p FROM t ORDER BY b,a;"
 }
 
 # szuka okna hard_heap_limit, w ktorym pada TYLKO malloc bufora gather

@@ -12,7 +12,7 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 | Oficjalny podzbiór SQLite TCL | **24 pliki, ~5255 podtestów, 0 błędów** |
 | Stress ścieżki gather `stress_gather.sh --quick` | **28/28 PASS, 0 crashy** |
 | Stress ścieżki gather `stress_gather.sh --medium` | **25/25 PASS, 0 crashy** |
-| Stress ścieżki gather `stress_gather.sh --heavy` | **NIE uruchomiony** (payload ~2GB, hard_heap_limit, mem_ultra.db 50M — kilka GB RAM) |
+| Stress ścieżki gather `stress_gather.sh --heavy` | **6/6 PASS, 0 crashy** (payload ~2GB obie strony guardu totalSize, mem_ultra.db 50M, 10M in-memory; sonda hard_heap_limit opcjonalna — gałąź relink kryta przez h1-270k) |
 | Pełny `test/all.test` | **NIE uruchomiony** (długi, godziny) |
 | Golden baseline (`fastest-baseline-2025`) | niepoprawny przy remisach — NIE jest punktem odniesienia poprawności |
 
@@ -45,6 +45,14 @@ Ustalenia nieoczywiste (udokumentowane też w komentarzach skryptu):
   z Rusta przez decode None).
 - CREATE INDEX idzie fallbackiem (`bStable=(nField && nWorker==0)`); przy
   threads>0 bStable==0, ale obserwowana ścieżka to nadal fallback.
+- **Wyrażenia w SELECT liczą się PRZED sorterem** — żeby payload TEXT jechał
+  w rekordzie sortera, w wyniku musi być sama kolumna (`p`), nie `length(p)`
+  (inaczej rekord niesie mały int i test kopiowania/guardu 2GB nic nie ćwiczy).
+
+Heavy (6/6 PASS): 230k×8KB payload → gather, md5 pełnego ~1,9GB zrzutu
+identyczne ze stockiem; 270k×8KB → totalSize > 0x7fffff00 → **relink**
+(gałąź odmowy alokacji gather) też md5-identyczny; mem_ultra.db 50M przez
+gather (count-wrapper) + prefiks 100k md5; 10M in-memory 2- i 3-kluczowe.
 
 **To NIE jest "zaliczony pełny SQLite test suite".** To spora, ale wybrana część:
 ścieżki sortowania, ORDER BY, select, where, indeksy. Pełny `all.test` (tysiące
