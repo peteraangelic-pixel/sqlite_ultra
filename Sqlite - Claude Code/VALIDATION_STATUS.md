@@ -10,8 +10,41 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 |---|---|
 | Lokalny runner `run_tests.sh` | **22/22 PASS** (integer/NULL/TEXT/REAL/mixed, single+multi-col, temp_store MEMORY/FILE, spill PMA, LIMIT, remisy) |
 | Oficjalny podzbiór SQLite TCL | **24 pliki, ~5255 podtestów, 0 błędów** |
+| Stress ścieżki gather `stress_gather.sh --quick` | **28/28 PASS, 0 crashy** |
+| Stress ścieżki gather `stress_gather.sh --medium` | **25/25 PASS, 0 crashy** |
+| Stress ścieżki gather `stress_gather.sh --heavy` | **NIE uruchomiony** (payload ~2GB, hard_heap_limit, mem_ultra.db 50M — kilka GB RAM) |
 | Pełny `test/all.test` | **NIE uruchomiony** (długi, godziny) |
 | Golden baseline (`fastest-baseline-2025`) | niepoprawny przy remisach — NIE jest punktem odniesienia poprawności |
+
+## Stress testy ścieżki gather (`stress_gather.sh`)
+
+Motywacja: oficjalny podzbiór ćwiczy głównie fallback; gather odpala się tylko
+dla INTEGER ORDER BY w pamięci, ≥2000 wierszy, 1–3 klucze, bez spillu. Skrypt
+celuje wprost w tę ścieżkę: dane deterministyczne (nigdy `random()`), md5 vs
+stock `sqlite3.exe` (lub weryfikacja semantyczna dla remisów bez tie-breaka),
+klasyfikacja ścieżki po `ULTRA_TIMING=1` (gather/relink/fallback) z FAILem, gdy
+ścieżka ≠ oczekiwana.
+
+Pokrycie quick+medium (53 testy, wszystko PASS): granice szerokości serial-type
+(±127/128 … ±2⁴⁷, i64 MIN/MAX — ręczny sign-extension w lib.rs), pełny zakres
+i64 z ujemnymi do 2M wierszy, 1/2/3 klucze ASC/DESC/mieszane, ciężkie remisy
+(w tym 1M all-equal, weryfikacja semantyczna), próg 1999/2000, temp_store
+MEMORY (free per-rekord) vs FILE (bulk), granica spill/PMA (bisekcja: ~31,7k
+wierszy przy cache 1MB), PRAGMA threads=4/8, transakcje/ROLLBACK, GROUP BY/
+DISTINCT (też idą przez gather), CREATE INDEX + integrity_check, długie wiersze
+(int klucz + 1KB TEXT payload), wycieki (100 iteracji, RSS plateau).
+
+Ustalenia nieoczywiste (udokumentowane też w komentarzach skryptu):
+- **ORDER BY + LIMIT nigdy nie używa VdbeSorter** (select.c ~155209:
+  `SORTFLAG_UseSorter` tylko gdy `iLimit==0`) — idzie efemerycznym b-tree,
+  więc LIMIT nie dotyka gather niezależnie od rozmiaru.
+- **NULLS LAST/FIRST na kluczu 1** zeruje typeMask już w vdbeSorterInit
+  (~106206) → fallback by design. Init sprawdza tylko `aSortFlags[0]`, więc
+  **BIGNULL na kluczu 2/3 przechodzi guard i gather działa** — zweryfikowane
+  md5: poprawne (bez NULLi NULLS LAST == ASC; NULL w kluczu 2 → fallback
+  z Rusta przez decode None).
+- CREATE INDEX idzie fallbackiem (`bStable=(nField && nWorker==0)`); przy
+  threads>0 bStable==0, ale obserwowana ścieżka to nadal fallback.
 
 **To NIE jest "zaliczony pełny SQLite test suite".** To spora, ale wybrana część:
 ścieżki sortowania, ORDER BY, select, where, indeksy. Pełny `all.test` (tysiące
