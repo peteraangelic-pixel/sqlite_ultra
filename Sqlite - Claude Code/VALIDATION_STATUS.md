@@ -13,6 +13,7 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 | Stress ścieżki gather `stress_gather.sh --quick` | **28/28 PASS, 0 crashy** |
 | Stress ścieżki gather `stress_gather.sh --medium` | **25/25 PASS, 0 crashy** |
 | Stress ścieżki gather `stress_gather.sh --heavy` | **6/6 PASS, 0 crashy** (payload ~2GB obie strony guardu totalSize, mem_ultra.db 50M, 10M in-memory; sonda hard_heap_limit opcjonalna — gałąź relink kryta przez h1-270k) |
+| Oficjalny `veryquick.test` (392 pliki, ~59,5k testów) | **0 regresji vs stock** — ULTRA 1000/59482, stock 1000/59522, listy porażek IDENTYCZNE co do wpisu (4023 poz.): date4 (993, strftime/locale Windows) + crash8 (7, symulacja crasha nie działa w MSYS2) — czysto środowiskowe, padają też na stocku |
 | Pełny `test/all.test` | **NIE uruchomiony** (długi, godziny) |
 | Golden baseline (`fastest-baseline-2025`) | niepoprawny przy remisach — NIE jest punktem odniesienia poprawności |
 
