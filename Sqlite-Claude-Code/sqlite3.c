@@ -106794,10 +106794,24 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
                   memcpy(dst, r, 16 + r->nVal);
                   ((SorterRecord*)dst)->u.pNext =
                       (j+1<nElem) ? (SorterRecord*)(dst+sz) : 0;
-                  if( oldMem==0 ) sqlite3_free(r);
                   dst += sz;
                 }
-                if( oldMem ) sqlite3_free(oldMem);
+                /* Free old per-record allocations by walking the original
+                ** (still intact) list rather than in sorted-key order. This
+                ** tends to be allocator/cache friendlier than 10M frees in
+                ** key order; correctness does not depend on any particular
+                ** address order. In bulk mode the whole block is freed at
+                ** once instead. */
+                if( oldMem==0 ){
+                  SorterRecord *rr = p;
+                  while( rr ){
+                    SorterRecord *rn = rr->u.pNext;
+                    sqlite3_free(rr);
+                    rr = rn;
+                  }
+                }else{
+                  sqlite3_free(oldMem);
+                }
                 pList->aMemory = newMem;
                 pList->pList = (SorterRecord*)newMem;
                 pTask->pSorter->nMemory = (int)totalSize;
