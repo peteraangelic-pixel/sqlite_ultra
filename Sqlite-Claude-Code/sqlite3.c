@@ -106618,8 +106618,8 @@ struct UltraIntKey1 {
 };
 
 /* Decode the first field of pRec as an integer. Returns 0 on success and
-** writes the value to *pOut. Returns 1 for anything else — NULL (serial 0),
-** REAL (7), TEXT/BLOB (>=10) or a malformed header — in which case the
+** writes the value to *pOut. Returns 1 for anything else -- NULL (serial 0),
+** REAL (7), TEXT/BLOB (>=10) or a malformed header -- in which case the
 ** caller must fall back to the stock merge sort. Serial types accepted:
 ** 1,2,3,4,5,6 (big-endian twos-complement, incl. 24- and 48-bit widths
 ** sign-extended by vdbeRecordDecodeInt) and 8,9 (constants 0/1). */
@@ -106632,7 +106632,7 @@ static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
   /* Header-size varint. The single-byte form covers headers up to 127 bytes;
   ** a multi-byte form means szHdr>=128, which is only plausible when the
   ** record itself is large enough to hold both the up-to-5-byte varint and
-  ** such a header — reject tiny records before letting the varint reader
+  ** such a header -- reject tiny records before letting the varint reader
   ** touch bytes past the record. */
   if( a[0]<0x80 ){
     szHdr = a[0];
@@ -106644,7 +106644,7 @@ static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
   if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
   /* Serial type of the first field. Every accepted type (1..6, 8, 9) is a
   ** single-byte varint; a set MSB would mean a multi-byte varint, i.e. a
-  ** serial type >= 2^7 (some huge TEXT/BLOB) — reject without reading any
+  ** serial type >= 2^7 (some huge TEXT/BLOB) -- reject without reading any
   ** further, so the varint reader can never run past szHdr. */
   t = a[n1];
   if( t>=0x80 ) return 1;
@@ -106701,8 +106701,8 @@ struct UltraIntKeyN {
 };
 
 /* Decode the first nKey (2 or 3) fields of pRec as integers into aOut[].
-** Returns 0 on success, 1 if ANY of those fields is not a plain integer —
-** NULL (serial 0), REAL (7), TEXT/BLOB (>=10) or a malformed header — in
+** Returns 0 on success, 1 if ANY of those fields is not a plain integer --
+** NULL (serial 0), REAL (7), TEXT/BLOB (>=10) or a malformed header -- in
 ** which case the caller must fall back to the stock merge sort. Unlike the
 ** first field (whose type is pinned by typeMask==SORTER_TYPE_INTEGER),
 ** fields 2..3 can hold anything, so every field is validated here. This
@@ -106742,7 +106742,7 @@ static int ultraIntKeysDecode(SorterRecord *pRec, int nKey, i64 *aOut){
 }
 
 /* Strict "x sorts before y" under per-key direction flags. Returns 0 on a
-** full tie, which the merge below resolves by taking the left run first —
+** full tie, which the merge below resolves by taking the left run first --
 ** the stability rule that reproduces stock output on duplicates. */
 static int ultraIntNLess(const UltraIntKeyN *x, const UltraIntKeyN *y,
                          const int *aDesc){
@@ -106790,7 +106790,7 @@ static void ultraIntNMergeSort(UltraIntKeyN *a, UltraIntKeyN *tmp,
 ** kept from the single-key experiment; it covers every INT key count) the
 ** records are instead compacted into one contiguous buffer in sorted
 ** order, so the output pass reads memory sequentially. On any refusal
-** (>2GB or OOM) it degrades to the relink — never to the stock sort,
+** (>2GB or OOM) it degrades to the relink -- never to the stock sort,
 ** since the sort itself already succeeded. Returns 1 if the records were
 ** compacted, 0 if relink-only. */
 static int ultraSorterRelinkSorted(
@@ -106965,7 +106965,7 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
 
   /* C Edition, phase 3: two-/three-key INTEGER predecode + stable merge
   ** sort. Guarded like the single-key path above, except that typeMask
-  ** only pins the FIRST field's type — the remaining key fields are
+  ** only pins the FIRST field's type -- the remaining key fields are
   ** validated per record inside ultraIntKeysDecode and any non-integer
   ** value (NULL/REAL/TEXT/BLOB) falls through to the stock sort. */
   if( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
