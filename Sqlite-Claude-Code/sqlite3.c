@@ -106610,6 +106610,69 @@ static int ultra_timing_on(void){
   return v;
 }
 
+/* C Edition, phase 2 (narrow experiment): single-key INTEGER fast path.
+**
+** One decoded (key, record) pair per sorter record. The key is the first
+** record field deserialized with the same code stock uses for comparisons
+** (vdbeRecordDecodeInt), so ordering semantics are identical by
+** construction. */
+typedef struct UltraIntKey1 UltraIntKey1;
+struct UltraIntKey1 {
+  i64 k;                /* decoded integer key (first record field) */
+  SorterRecord *rec;    /* the record itself */
+};
+
+/* Decode the first field of pRec as an integer. Returns 0 on success and
+** writes the value to *pOut. Returns 1 for anything else — NULL (serial 0),
+** REAL (7), TEXT/BLOB (>=10) or a malformed header — in which case the
+** caller must fall back to the stock merge sort. Serial types accepted:
+** 1,2,3,4,5,6 (big-endian twos-complement, incl. 24- and 48-bit widths
+** sign-extended by vdbeRecordDecodeInt) and 8,9 (constants 0/1). */
+static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
+  static const u8 aIntLen[10] = {0, 1, 2, 3, 4, 6, 8, 0, 0, 0};
+  const u8 *a = (const u8*)SRVAL(pRec);
+  u32 szHdr, t;
+  u8 n1;
+  if( pRec->nVal<2 ) return 1;
+  n1 = getVarint32(a, szHdr);
+  if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
+  getVarint32(&a[n1], t);
+  if( t==0 || t==7 || t>9 ) return 1;
+  if( (i64)szHdr + aIntLen[t] > (i64)pRec->nVal ) return 1;
+  *pOut = vdbeRecordDecodeInt(t, &a[szHdr]);
+  return 0;
+}
+
+/* Stable bottom-up merge sort of a[0..n-1] by .k (descending when desc!=0).
+** tmp must hold n elements. Ties keep their array order in both directions,
+** which combined with filling the array in insertion order reproduces the
+** stock stable merge byte-for-byte on duplicate keys. */
+static void ultraInt1MergeSort(UltraIntKey1 *a, UltraIntKey1 *tmp,
+                               size_t n, int desc){
+  UltraIntKey1 *src = a, *dst = tmp, *pSwap;
+  size_t w, i;
+  for(w=1; w<n; w*=2){
+    for(i=0; i<n; i+=2*w){
+      size_t mid = (i+w<n) ? i+w : n;
+      size_t hi  = (i+2*w<n) ? i+2*w : n;
+      size_t l = i, r = mid, o = i;
+      if( desc ){
+        while( l<mid && r<hi ){
+          dst[o++] = (src[r].k > src[l].k) ? src[r++] : src[l++];
+        }
+      }else{
+        while( l<mid && r<hi ){
+          dst[o++] = (src[r].k < src[l].k) ? src[r++] : src[l++];
+        }
+      }
+      while( l<mid ) dst[o++] = src[l++];
+      while( r<hi )  dst[o++] = src[r++];
+    }
+    pSwap = src; src = dst; dst = pSwap;
+  }
+  if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKey1));
+}
+
 static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
   int i;
   SorterRecord *p;
@@ -106638,8 +106701,67 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* C Edition (branch c-port): no Rust fast path here. SQLite's own merge
-  ** sort below runs unchanged; gather compaction happens afterwards. */
+  /* C Edition, phase 2 (narrow experiment): single-key INTEGER predecode +
+  ** stable merge sort, plain C, no threads. Guard mirrors the Rust build:
+  ** typeMask==SORTER_TYPE_INTEGER guarantees every record's first field is
+  ** an integer serial type (vdbeSorterInit checks BINARY collation and no
+  ** BIGNULL on key 0; sqlite3VdbeSorterWrite clears the mask per record
+  ** otherwise), single key field, in-memory only, >=2000 records. Any decode
+  ** surprise or allocation failure falls through to the stock sort below. */
+  if( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
+   && pTask->pSorter->pKeyInfo->nKeyField==1
+   && pTask->pSorter->bStable==0
+   && pTask->pSorter->bUsePMA==0
+  ){
+    size_t nElem = 0;
+    SorterRecord *q;
+    for(q=p; q; q=q->u.pNext) nElem++;
+    if( nElem>=2000 ){
+      UltraIntKey1 *keyed = (UltraIntKey1*)
+          sqlite3_malloc64(nElem*sizeof(UltraIntKey1));
+      UltraIntKey1 *tmp = keyed ? (UltraIntKey1*)
+          sqlite3_malloc64(nElem*sizeof(UltraIntKey1)) : 0;
+      if( keyed && tmp ){
+        int _uto = ultra_timing_on();
+        double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
+        int ok = 1;
+        size_t j = nElem;
+        /* The list is in reverse insertion order (built by prepending in
+        ** sqlite3VdbeSorterWrite), while the stock stable merge emits equal
+        ** keys in INSERTION order. Fill the array back-to-front so keyed[]
+        ** is in insertion order; the stable sort then reproduces stock
+        ** output byte-for-byte on duplicates (same trick as the Rust TEXT
+        ** path, which had to reverse before its stable sort). */
+        for(q=p; q && ok; q=q->u.pNext){
+          j--;
+          keyed[j].rec = q;
+          ok = !ultraInt1Decode(q, &keyed[j].k);
+        }
+        if( ok ){
+          int desc =
+            (pTask->pSorter->pKeyInfo->aSortFlags[0] & KEYINFO_ORDER_DESC)!=0;
+          if(_uto) _ut1 = ultra_wall();
+          ultraInt1MergeSort(keyed, tmp, nElem, desc);
+          if(_uto) _ut2 = ultra_wall();
+          for(j=0; j<nElem-1; j++){
+            keyed[j].rec->u.pNext = keyed[j+1].rec;
+          }
+          keyed[nElem-1].rec->u.pNext = 0;
+          pList->pList = keyed[0].rec;
+          sqlite3_free(tmp);
+          sqlite3_free(keyed);
+          if(_uto){
+            fprintf(stderr,
+              "[ultraC] int1 n=%zu decode=%.3f sort=%.3f relink=%.3f\n",
+              nElem, _ut1-_ut0, _ut2-_ut1, ultra_wall()-_ut2);
+          }
+          return pTask->pUnpacked->errCode;
+        }
+      }
+      sqlite3_free(tmp);
+      sqlite3_free(keyed);
+    }
+  }
 
   /* Oryginalny merge sort */
   while( p ){
@@ -106658,64 +106780,6 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     p = p ? vdbeSorterMerge(pTask, p, aSlot[i]) : aSlot[i];
   }
   pList->pList = p;
-
-  /* C Edition, phase 1: gather compaction (pure C, single thread).
-  **
-  ** After the merge sort above the list is in sorted order logically, but the
-  ** records are physically scattered wherever they were inserted, so the
-  ** output iteration (sqlite3VdbeSorterNext walking u.pNext) does one random
-  ** memory access per record — the measured ORDER BY bottleneck.  Copy the
-  ** records into one fresh contiguous buffer in sorted order and relink
-  ** u.pNext, so the output walk reads memory sequentially.
-  **
-  ** This does not change the sort order at all (it runs on the already-sorted
-  ** list), so the result is byte-identical to stock by construction.  It runs
-  ** for any key shape and collation.  Skipped when:
-  **   - the sorter has spilled to PMAs (list is written sequentially to a
-  **     temp file anyway, compaction buys nothing),
-  **   - fewer than 2000 records (not worth the copy),
-  **   - total size exceeds the int range of iMemory/nMemory (~2GB),
-  **   - the buffer allocation fails (clean fallback: list stays as-is).
-  ** Memory ownership afterwards is always one bulk block (pList->aMemory),
-  ** in both original modes (bulk realloc'd block, or per-record mallocs which
-  ** are freed here one by one). */
-  if( p && pTask->pSorter->bUsePMA==0 && pTask->pUnpacked->errCode==SQLITE_OK ){
-    i64 totalSize = 0;              /* bytes needed to compact all records */
-    size_t nElem = 0;
-    SorterRecord *q;
-    for(q=p; q; q=q->u.pNext){
-      nElem++;
-      totalSize += (16 + (i64)q->nVal + 7) & ~(i64)7;
-    }
-    if( nElem>=2000 && totalSize<=(i64)0x7fffff00 ){
-      u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
-      if( newMem ){
-        int _uto = ultra_timing_on();
-        double _ut0 = _uto ? ultra_wall() : 0;
-        u8 *oldMem = pList->aMemory;
-        u8 *dst = newMem;
-        SorterRecord *pNextRec;
-        for(q=p; q; q=pNextRec){
-          i64 sz = (16 + (i64)q->nVal + 7) & ~(i64)7;
-          pNextRec = q->u.pNext;
-          memcpy(dst, q, 16 + q->nVal);
-          ((SorterRecord*)dst)->u.pNext =
-              pNextRec ? (SorterRecord*)(dst + sz) : 0;
-          if( oldMem==0 ) sqlite3_free(q);
-          dst += sz;
-        }
-        if( oldMem ) sqlite3_free(oldMem);
-        pList->aMemory = newMem;
-        pList->pList = (SorterRecord*)newMem;
-        pTask->pSorter->nMemory = (int)totalSize;
-        pTask->pSorter->iMemory = (int)totalSize;
-        if( _uto ){
-          fprintf(stderr, "[ultraC] compact n=%zu bytes=%lld time=%.3f\n",
-                  nElem, (long long)totalSize, ultra_wall()-_ut0);
-        }
-      }
-    }
-  }
   return pTask->pUnpacked->errCode;
 }
 

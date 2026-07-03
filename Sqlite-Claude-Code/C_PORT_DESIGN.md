@@ -119,6 +119,17 @@ daje sekwencyjny odczyt".
 
 ### Faza 2: INTEGER 1-key predecode + sort (single-thread C)
 
+> **WYNIK EKSPERYMENTU (2026-07-03, gałąź c-port, `sqlite3_cport_int1.exe`): POZYTYWNY — 1,95×.**
+> INT 1-key 10M: per-rekord 5,98→3,06 s; bulk 3,68→1,89 s (Rust dla porównania: 1,7/1,0 s).
+> Rozbicie `[ultraC] int1`: decode 0,15 s + stabilny merge sort 0,29 s + relink 0,07 s
+> = **0,5 s** — sort przestał być wąskim gardłem; resztę czasu zjada iteracja outputu
+> (pointer-chasing), którą w Rust rozwiązuje RÓWNOLEGŁY gather (patrz wynik Fazy 1).
+> Poprawność: run_tests.sh 22/22; remisy byte-identical ze stockiem (stabilny sort po
+> wypełnieniu tablicy w kolejności wstawiania); granice serial-type 1–6/8/9 md5-identyczne
+> (dekoder = stockowy `vdbeRecordDecodeInt`, zero własnej arytmetyki); sondy fallbacku
+> NULL/REAL/TEXT/BLOB czyste; stress quick: 0 output-diff (19 FAIL-i tras = oczekiwane,
+> skrypt klasyfikuje pod build Rust: multi-key → fallback by design, brak ścieżki "gather").
+
 - Struktura: `typedef struct { i64 k0; SorterRecord *rec; } UltraKey1;`
 - Dekoder serial-type → i64: przenieść 1:1 z `decode_sqlite_int_value` (Rust) do C.
   Pułapki (wszystkie już ostrzelane testami po stronie Rust): sign-extension 24-bit
