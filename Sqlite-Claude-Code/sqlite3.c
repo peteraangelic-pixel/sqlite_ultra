@@ -106634,9 +106634,25 @@ static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
   u32 szHdr, t;
   u8 n1;
   if( pRec->nVal<2 ) return 1;
-  n1 = getVarint32(a, szHdr);
+  /* Header-size varint. The single-byte form covers headers up to 127 bytes;
+  ** a multi-byte form means szHdr>=128, which is only plausible when the
+  ** record itself is large enough to hold both the up-to-5-byte varint and
+  ** such a header — reject tiny records before letting the varint reader
+  ** touch bytes past the record. */
+  if( a[0]<0x80 ){
+    szHdr = a[0];
+    n1 = 1;
+  }else{
+    if( pRec->nVal<9 ) return 1;
+    n1 = sqlite3GetVarint32(a, &szHdr);
+  }
   if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
-  getVarint32(&a[n1], t);
+  /* Serial type of the first field. Every accepted type (1..6, 8, 9) is a
+  ** single-byte varint; a set MSB would mean a multi-byte varint, i.e. a
+  ** serial type >= 2^7 (some huge TEXT/BLOB) — reject without reading any
+  ** further, so the varint reader can never run past szHdr. */
+  t = a[n1];
+  if( t>=0x80 ) return 1;
   if( t==0 || t==7 || t>9 ) return 1;
   if( (i64)szHdr + aIntLen[t] > (i64)pRec->nVal ) return 1;
   *pOut = vdbeRecordDecodeInt(t, &a[szHdr]);
@@ -106646,7 +106662,11 @@ static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
 /* Stable bottom-up merge sort of a[0..n-1] by .k (descending when desc!=0).
 ** tmp must hold n elements. Ties keep their array order in both directions,
 ** which combined with filling the array in insertion order reproduces the
-** stock stable merge byte-for-byte on duplicate keys. */
+** stock stable merge byte-for-byte on duplicate keys.
+**
+** Overflow note: the caller caps n at 0x7fffff00/sizeof(UltraIntKey1)
+** (~134M elements), so the doubling width w and the index arithmetic
+** (i+2*w) stay far below SIZE_MAX on every platform. */
 static void ultraInt1MergeSort(UltraIntKey1 *a, UltraIntKey1 *tmp,
                                size_t n, int desc){
   UltraIntKey1 *src = a, *dst = tmp, *pSwap;
@@ -106716,11 +106736,18 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     size_t nElem = 0;
     SorterRecord *q;
     for(q=p; q; q=q->u.pNext) nElem++;
-    if( nElem>=2000 ){
+    /* Memory footprint: two transient arrays of 16 bytes per record
+    ** (keyed + merge scratch), e.g. ~320MB at 10M records, freed before
+    ** returning. The cap below (a) makes each multiplication overflow-proof
+    ** even with 32-bit size_t, (b) keeps both requests within the ~2GB
+    ** sqlite3_malloc64 range, and (c) bounds the merge-sort index
+    ** arithmetic (see ultraInt1MergeSort). If the allocations fail anyway,
+    ** the stock sort below runs unchanged. */
+    if( nElem>=2000 && nElem<=(size_t)(0x7fffff00/sizeof(UltraIntKey1)) ){
       UltraIntKey1 *keyed = (UltraIntKey1*)
-          sqlite3_malloc64(nElem*sizeof(UltraIntKey1));
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKey1));
       UltraIntKey1 *tmp = keyed ? (UltraIntKey1*)
-          sqlite3_malloc64(nElem*sizeof(UltraIntKey1)) : 0;
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKey1)) : 0;
       if( keyed && tmp ){
         int _uto = ultra_timing_on();
         double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
