@@ -1,6 +1,7 @@
 # SQLite Ultra — status walidacji
 
-Data: 2026-07-02. Wersja: `gather-correct-fast-real` (commit b09e7ad + fix REAL/float).
+Data: 2026-07-03. Wersja: `gather-correct-fast-real` (commit b09e7ad + fix REAL/float);
+dodatkowo gałąź `text-fastpath` (b59f7ac) — patrz sekcja TEXT na dole.
 Testowany artefakt: `sqlite3_ultra_gather.exe` / `testfixture_ultra.exe` (amalgamacja
 ULTRA + biblioteka Rust, SQLite 3.51.1).
 
@@ -14,7 +15,7 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 | Stress ścieżki gather `stress_gather.sh --medium` | **25/25 PASS, 0 crashy** |
 | Stress ścieżki gather `stress_gather.sh --heavy` | **6/6 PASS, 0 crashy** (payload ~2GB obie strony guardu totalSize, mem_ultra.db 50M, 10M in-memory; sonda hard_heap_limit opcjonalna — gałąź relink kryta przez h1-270k) |
 | Oficjalny `veryquick.test` (392 pliki, ~59,5k testów) | **0 regresji vs stock** — ULTRA 1000/59482, stock 1000/59522, listy porażek IDENTYCZNE co do wpisu (4023 poz.): date4 (993, strftime/locale Windows) + crash8 (7, symulacja crasha nie działa w MSYS2) — czysto środowiskowe, padają też na stocku |
-| Pełny `test/all.test` | **NIE uruchomiony** (długi, godziny) |
+| Pełny `test/all.test` (26 suit-permutacji) | **UKOŃCZONY 2026-07-03, 0 regresji ULTRA** — ~4,69 mln podtestów zaliczonych; każda porażka entry-identyczna ze stockiem (patrz sekcja all.test niżej) |
 | Golden baseline (`fastest-baseline-2025`) | niepoprawny przy remisach — NIE jest punktem odniesienia poprawności |
 
 ## Stress testy ścieżki gather (`stress_gather.sh`)
@@ -55,10 +56,48 @@ identyczne ze stockiem; 270k×8KB → totalSize > 0x7fffff00 → **relink**
 (gałąź odmowy alokacji gather) też md5-identyczny; mem_ultra.db 50M przez
 gather (count-wrapper) + prefiks 100k md5; 10M in-memory 2- i 3-kluczowe.
 
-**To NIE jest "zaliczony pełny SQLite test suite".** To spora, ale wybrana część:
-ścieżki sortowania, ORDER BY, select, where, indeksy. Pełny `all.test` (tysiące
-plików, w tym fault-injection, vacuum, wal, fts, rtree, itd.) pozostaje do zrobienia
-zanim można mówić o "drop-in dla firm".
+## Pełny `test/all.test` — UKOŃCZONY (2026-07-03), 0 regresji
+
+Przebieg: 26 suit-permutacji (full, no_optimization, memsubsys1/2, singlethread,
+multithread, onefile, utf16, exclusive, persistent_journal(+error), no_journal(+error),
+autovacuum_ioerr, no_mutex_try, fullmutex, journaltest, inmemory_journal, pcache0/10/
+50/90/100, prepare, mmap), równolegle ULTRA (`testfixture_ultra.exe`, stan
+gather-correct-fast-real) i stock — drzewa w `~/sqlite_testsuite/{ultra,stock}`
+(ścieżki BEZ spacji — patrz metodologia), logi tamże.
+
+Wynik: **~4 686 000 zaliczonych podtestów ULTRA**; suity 1–18: 3 557 666 zaliczonych,
+21 unikalnych porażek (rodziny recoverfault-oom i vtabH) — lista **entry-identyczna**
+ze stockiem; pcache×5: 0/1246 każda; inmemory_journal 1/500 477 i prepare 1/307 764
+(vtabH-3.1 — test listuje katalog C:\ i porównuje z migawką, rozjazd przez pliki
+systemowe typu hiberfil.sys; identycznie na stocku); mmap 7/323 793 (backup4/vacuum2/
+vtabH/wal5 — quirki trybu mmap na Windows; identycznie na stocku). **Żadna porażka
+nie występuje tylko po stronie ULTRA.**
+
+Pliki zneutralizowane środowiskowo W OBU drzewach (komentarz `ULTRA-ENV-SKIP` w
+pliku testu, pełne uzasadnienie w komentarzu): `date4.test` (strftime CRT Windows
+bez %e/%F/%R generuje 996 fałszywych błędów i wyczerpuje budżet 1000 błędów
+all.test), `swarmvtabfault.test` (pod OOM-injection na Windows zostaje otwarty
+uchwyt test.db2 → forcedelete ubija cały bieg), `pendingrace.test` (probe
+windowsowego pending-delete — "couldn't open test.db: invalid argument").
+Wszystkie trzy padają identycznie na stocku.
+
+Metodologia (nauczka): (1) testy spawnujące procesy potomne (backcompat, crash*)
+wykładają się, gdy ścieżka zawiera SPACJE — `open "|$prg tf_main.tcl"` tnie ścieżkę
+na spacji; uruchamiać suite tylko ze ścieżek bez spacji. (2) NIE kłaść własnych
+plików `*.test` w katalogu `test/` — `glob test/*.test` wciąga je do list suit
+(nasze pliki wznowieniowe `all_rest*.test` spowodowały rekurencyjne zapętlenie suit).
+
+## TEXT fast path (gałąź `text-fastpath`, commit b59f7ac)
+
+Pojedynczy klucz TEXT z kolacją BINARY (ASC/DESC) idzie przez równoległy sort Rust
++ gather. 10M wierszy: ORDER BY name 9,16→2,88 s (3,2×). Wynik bajt-w-bajt zgodny
+ze stockiem także na remisach (stabilny sort po odwróceniu tablicy). Walidacja:
+run_tests.sh 22/22, stress_gather --quick 28/28, edge-case'y (NUL-e w środku,
+wspólne prefiksy >16 B, puste stringi, remisy, unicode, baza UTF-16) md5-identyczne;
+oficjalny podzbiór na `testfixture_text.exe` (build w `~/sqlite_testsuite/build_text`):
+sort, sort2, orderby1/2/4, collate1–4, distinct, types, types2, select1, select4,
+where, minmax2, index, index6, indexexpr1, like, like3, e_select — **22 pliki,
+2864 podtesty, 0 błędów**. NOCASE i multi-key TEXT celowo pozostają na fallbacku.
 
 ## Uruchomiony podzbiór oficjalny (0 błędów w każdym)
 
