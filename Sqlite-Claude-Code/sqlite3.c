@@ -33,7 +33,6 @@
 #ifndef SQLITE_PRIVATE
 # define SQLITE_PRIVATE static
 #endif
-#include <immintrin.h>
 
 /************** Begin file sqliteInt.h ***************************************/
 /*
@@ -168,7 +167,6 @@
 /* This is VxWorks.  Set up things specially for that OS
 */
 #include <vxWorks.h>
-#include <immintrin.h>
 #include <pthread.h>  /* amalgamator: dontcache */
 #define OS_VXWORKS 1
 #define SQLITE_OS_OTHER 0
@@ -105957,13 +105955,10 @@ static int vdbeSorterCompare(
   int rc = 0;
 
   if( !*pbKey2Cached ){
-    // POPRAWIONE: Tylko 3 argumenty (nKey, pKey, pOut)
     sqlite3VdbeRecordUnpack(nKey2, pKey2, r2);
     *pbKey2Cached = 1;
   }
 
-  // Używamy prostego wywołania, bo zrównoleglenie na tym poziomie 
-  // przy małej liczbie kolumn może spowalniać przez narzut wątków.
   rc = sqlite3VdbeRecordCompare(nKey1, pKey1, r2);
 
   return rc;
@@ -106706,7 +106701,8 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
   pTask->xCompare = vdbeSorterGetCompare(pTask->pSorter);
   memset(aSlot, 0, sizeof(aSlot));
 
-  /* Najpierw przelicz iNext -> pNext (wymagane w trybie aMemory) */
+  /* First convert iNext offsets into pNext pointers (required in
+  ** aMemory bulk mode). */
   if( pList->aMemory ){
     SorterRecord *pCurr = p;
     while( pCurr ){
@@ -106779,6 +106775,10 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           ** fall through to the relink-only variant below, NOT to the
           ** stock sort — the sort itself already succeeded. */
           {
+            /* totalSize cannot overflow i64: the nElem cap above bounds the
+            ** count below 2^27 and each record is under 2^31 bytes, so the
+            ** sum stays below 2^58. The <=0x7fffff00 check then rejects
+            ** anything beyond the sqlite3_malloc64 comfort zone. */
             i64 totalSize = 0;
             for(j=0; j<nElem; j++){
               totalSize += (16 + (i64)keyed[j].rec->nVal + 7) & ~(i64)7;
@@ -106848,7 +106848,7 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* Oryginalny merge sort */
+  /* Stock merge sort (fallback path) */
   while( p ){
     SorterRecord *pNext = p->u.pNext;
     p->u.pNext = 0;
