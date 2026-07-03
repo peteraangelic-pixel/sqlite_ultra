@@ -6,7 +6,7 @@ Artefakty finalne:
   sqlite3_ultra_gather.exe      (poprawny + szybki, deliverable)
   libsqlite_ultra_gather.a      (statyczna biblioteka Rust)
 
-Zrodla zmienione (kopia Claude, folder "Sqlite - Claude Code"):
+Zrodla zmienione (kopia Claude, folder "Sqlite-Claude-Code"):
 
   lib.rs
   sqlite3.c

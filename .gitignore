@@ -13,6 +13,10 @@ target/
 # backupy / tymczasowe
 *.bak
 *.tmp
+*.7z
+
+# pobrany upstream tarball SQLite (nie wersjonujemy)
+sqlite-src-3510100/
 
 # benchmark output
 mem_*.db
@@ -46,11 +50,11 @@ sqlite-amalgamation-3510100/*.exe
 # Snapshots / temporary work folders
 snapshot*/
 snapshot_*/
-Sqlite - Claude Code/snapshot*/
-Sqlite - Claude Code/testtmp/
-Sqlite - Claude Code/*.db
-Sqlite - Claude Code/*.csv
-Sqlite - Claude Code/*.out
-Sqlite - Claude Code/*.err
-Sqlite - Claude Code/*.exe
-Sqlite - Claude Code/*.a
+Sqlite-Claude-Code/snapshot*/
+Sqlite-Claude-Code/testtmp/
+Sqlite-Claude-Code/*.db
+Sqlite-Claude-Code/*.csv
+Sqlite-Claude-Code/*.out
+Sqlite-Claude-Code/*.err
+Sqlite-Claude-Code/*.exe
+Sqlite-Claude-Code/*.a

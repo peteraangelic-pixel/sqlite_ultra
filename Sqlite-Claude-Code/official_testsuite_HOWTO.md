@@ -81,7 +81,7 @@ Domyślny build używa amalgamacji (`sqlite3.c` w katalogu build). Podmieniamy j
 na wersję ULTRA i doklejamy do linkowania bibliotekę Rust + `-mavx2`:
 ```
 cp sqlite3.c sqlite3.c.stock
-cp "<PROJ>/sqlite3.c" sqlite3.c        # <PROJ> = "Sqlite - Claude Code"
+cp "<PROJ>/sqlite3.c" sqlite3.c        # <PROJ> = "Sqlite-Claude-Code"
 # wyciagnij komende linkowania testfixture z logu buildu (build.log),
 # zamien:  -o testfixture.exe  ->  -mavx2 -o testfixture_ultra.exe
 # dodaj przed -lz:  "<PROJ>/target/release/libsqlite_ultra.a" -lbcrypt -lntdll -luserenv -lws2_32 -ladvapi32
