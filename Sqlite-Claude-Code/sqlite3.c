@@ -106770,6 +106770,50 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           if(_uto) _ut1 = ultra_wall();
           ultraInt1MergeSort(keyed, tmp, nElem, desc);
           if(_uto) _ut2 = ultra_wall();
+#ifdef ULTRA_INT1_GATHER
+          /* A/B experiment (separate binary): after the fast sort, also
+          ** compact the records into one contiguous buffer in sorted order,
+          ** so the output iteration reads memory sequentially. Measures
+          ** whether the "missing half" vs Rust (output pointer-chasing) is
+          ** recoverable by a serial gather. On any refusal (>2GB or OOM)
+          ** fall through to the relink-only variant below, NOT to the
+          ** stock sort — the sort itself already succeeded. */
+          {
+            i64 totalSize = 0;
+            for(j=0; j<nElem; j++){
+              totalSize += (16 + (i64)keyed[j].rec->nVal + 7) & ~(i64)7;
+            }
+            if( totalSize>0 && totalSize<=(i64)0x7fffff00 ){
+              u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
+              if( newMem ){
+                u8 *oldMem = pList->aMemory;
+                u8 *dst = newMem;
+                for(j=0; j<nElem; j++){
+                  SorterRecord *r = keyed[j].rec;
+                  i64 sz = (16 + (i64)r->nVal + 7) & ~(i64)7;
+                  memcpy(dst, r, 16 + r->nVal);
+                  ((SorterRecord*)dst)->u.pNext =
+                      (j+1<nElem) ? (SorterRecord*)(dst+sz) : 0;
+                  if( oldMem==0 ) sqlite3_free(r);
+                  dst += sz;
+                }
+                if( oldMem ) sqlite3_free(oldMem);
+                pList->aMemory = newMem;
+                pList->pList = (SorterRecord*)newMem;
+                pTask->pSorter->nMemory = (int)totalSize;
+                pTask->pSorter->iMemory = (int)totalSize;
+                sqlite3_free(tmp);
+                sqlite3_free(keyed);
+                if(_uto){
+                  fprintf(stderr,
+                    "[ultraC] int1 n=%zu decode=%.3f sort=%.3f gather=%.3f\n",
+                    nElem, _ut1-_ut0, _ut2-_ut1, ultra_wall()-_ut2);
+                }
+                return pTask->pUnpacked->errCode;
+              }
+            }
+          }
+#endif /* ULTRA_INT1_GATHER */
           for(j=0; j<nElem-1; j++){
             keyed[j].rec->u.pNext = keyed[j+1].rec;
           }
