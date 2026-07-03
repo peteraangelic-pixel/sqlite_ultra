@@ -65,7 +65,16 @@ Inwarianty ABI już zakotwiczone w C (static asserty w sqlite3.c): `sizeof(Sorte
 
 ### Faza 1: gather-compaction only (single-thread C)
 
-**Najmniejszy patch o największym stosunku zysk/ryzyko. To jest kandydat na pierwszy pokaz światu.**
+> **WYNIK EKSPERYMENTU (2026-07-03, gałąź c-port): NEGATYWNY.** Zaimplementowano i zmierzono
+> (10M, `sqlite3_cport.exe`, run_tests.sh 22/22 PASS — poprawność bez zarzutu):
+> INT 6,2 s vs stock 5,7 s; TEXT 9,0 s vs 8,4 s; wariant bulk: 4,46 s vs 3,74 s,
+> przy czym regresja ≈ dokładnie koszt kompakcji (`[ultraC] compact` 0,77–1,17 s).
+> **Serialna kompakcja płaci jeden losowy przebieg po pamięci, żeby zaoszczędzić jeden
+> losowy przebieg — bilans ~zero**, a w trybie per-rekord 10M `sqlite3_free` w losowej
+> kolejności dokłada stratę. Zysk wersji Rust pochodzi z RÓWNOLEGŁOŚCI (ukrywanie
+> latencji wieloma jednoczesnymi żądaniami pamięci) + predecode/szybkiego sortu.
+> **Kolejność faz odwrócona: najpierw Faza 2 (predecode+sort), gather tylko równolegle
+> (Faza 5).** Opis poniżej zachowany dla kontekstu.
 
 Co zrobić:
 - W `vdbeSorterSort()`, PO stockowym merge sorcie (bez zmiany samego sortu!), gdy

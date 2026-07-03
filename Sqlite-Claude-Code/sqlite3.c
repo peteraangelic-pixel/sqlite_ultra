@@ -106638,126 +106638,10 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     }
   }
 
-  /* Decide up front whether this sort is a candidate for a Rust fast path:
-  ** integer keys (1..3 key fields) or a single TEXT key with the default
-  ** BINARY collation (typeMask==SORTER_TYPE_TEXT already implies BINARY and
-  ** no BIGNULL — see vdbeSorterInit; NULL/BLOB/mixed first fields clear the
-  ** mask in sqlite3VdbeSorterWrite). Only then is it worth counting elements
-  ** and building the pointer array; unsupported cases (stable / spilling /
-  ** other key shapes) go straight to SQLite's own merge sort below. */
-  {
-    int nKeyField = pTask->pSorter->pKeyInfo->nKeyField;
-    int useUltraInt = ( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
-                     && nKeyField>=1 && nKeyField<=3 );
-    int useUltraText = ( pTask->pSorter->typeMask==SORTER_TYPE_TEXT
-                      && nKeyField==1 );
-    int useUltra = ( pTask->pSorter->bStable==0
-                  && pTask->pSorter->bUsePMA==0
-                  && (useUltraInt || useUltraText) );
-    size_t nElem = 0;
-    if( useUltra ){
-      SorterRecord *pCount = p;
-      while( pCount ){ nElem++; pCount = pCount->u.pNext; }
-    }
+  /* C Edition (branch c-port): no Rust fast path here. SQLite's own merge
+  ** sort below runs unchanged; gather compaction happens afterwards. */
 
-    if( useUltra && nElem >= 2000 ){
-      SorterRecord **ppArr = (SorterRecord**)
-          sqlite3_malloc64(nElem * sizeof(SorterRecord*));
-      if( ppArr ){
-        int _uto = ultra_timing_on();
-        double _ut0=0,_ut1=0,_ut2=0,_ut3=0;
-        if(_uto) _ut0 = ultra_wall();
-        SorterRecord *pIter = p;
-        sqlite3_int64 totalSize = 0;   /* bytes needed to compact all records */
-        for(size_t j=0; j<nElem; j++){
-          ppArr[j] = pIter;
-          totalSize += (16 + (sqlite3_int64)pIter->nVal + 7) & ~(sqlite3_int64)7;
-          pIter = pIter->u.pNext;
-        }
-        if(_uto) _ut1 = ultra_wall();
-
-        extern int ultra_sort_multi_integers(
-          void **ptr, size_t len, size_t nKey, const unsigned char *sortFlags
-        );
-        extern int ultra_sort_text(void **ptr, size_t len, int desc);
-        /* Both entry points return 1 only if the records were actually
-        ** decoded and sorted, 0 to request fallback. For TEXT the DESC test
-        ** mirrors vdbeSorterCompareText: any nonzero aSortFlags[0] reverses
-        ** (BIGNULL is excluded by the typeMask guard in vdbeSorterInit). */
-        int ultraSorted;
-        if( useUltraText ){
-          ultraSorted = ultra_sort_text(
-            (void**)ppArr, nElem,
-            (int)(pTask->pSorter->pKeyInfo->aSortFlags[0]!=0)
-          );
-        }else{
-          ultraSorted = ultra_sort_multi_integers(
-            (void**)ppArr, nElem,
-            (size_t)nKeyField,
-            pTask->pSorter->pKeyInfo->aSortFlags
-          );
-        }
-
-        if( ultraSorted ){
-          if(_uto) _ut2 = ultra_wall();
-          extern void ultra_gather_sorted(
-            const void **pp, size_t len, unsigned char *newBuf
-          );
-          /* Compact the sorted records into a fresh contiguous buffer so that
-          ** the output iteration reads memory sequentially instead of chasing
-          ** randomly-scattered records.  Works in both memory modes:
-          **   - bulk (aMemory!=0): the old block is freed as a whole
-          **   - per-record (aMemory==0): each old record is freed individually
-          ** After compaction the sorter always owns a single bulk block. */
-          u8 *oldMem = pList->aMemory;
-          /* Compact only when the whole thing fits an int (iMemory/nMemory are
-          ** int fields, and sqlite3_malloc64 caps allocations near 2GB anyway).
-          ** Otherwise fall back to in-place relinking. bUsePMA==0 is already
-          ** guaranteed by the useUltra guard above. */
-          u8 *newMem = 0;
-          if( totalSize>0 && totalSize <= (sqlite3_int64)0x7fffff00 ){
-            newMem = (u8*)sqlite3_malloc64(totalSize);
-          }
-          if( newMem ){
-            ultra_gather_sorted((const void**)ppArr, nElem, newMem);
-            if( oldMem ){
-              sqlite3_free(oldMem);
-            }else{
-              /* Per-record allocations (temp_store=MEMORY): free them in
-              ** address order so the allocator touches its metadata
-              ** sequentially instead of in random sorted order. */
-              extern void ultra_sort_addr(void **pp, size_t len);
-              ultra_sort_addr((void**)ppArr, nElem);
-              for(size_t j=0; j<nElem; j++){
-                sqlite3_free(ppArr[j]);
-              }
-            }
-            pList->aMemory = newMem;
-            pList->pList = (SorterRecord*)newMem;
-            pTask->pSorter->nMemory = (int)totalSize;
-            pTask->pSorter->iMemory = (int)totalSize;
-          }else{
-            for(size_t j=0; j<nElem-1; j++){
-              ppArr[j]->u.pNext = ppArr[j+1];
-            }
-            ppArr[nElem-1]->u.pNext = 0;
-            pList->pList = ppArr[0];
-          }
-          if(_uto){
-            _ut3 = ultra_wall();
-            fprintf(stderr,
-              "[ultraC] n=%zu build=%.3f sortcall=%.3f gather=%.3f\n",
-              nElem, _ut1-_ut0, _ut2-_ut1, _ut3-_ut2);
-          }
-          sqlite3_free(ppArr);
-          return pTask->pUnpacked->errCode;
-        }
-        sqlite3_free(ppArr);
-      }
-    }
-  }
-
-  /* Fallback: oryginalny merge sort dla małych list */
+  /* Oryginalny merge sort */
   while( p ){
     SorterRecord *pNext = p->u.pNext;
     p->u.pNext = 0;
@@ -106774,6 +106658,64 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
     p = p ? vdbeSorterMerge(pTask, p, aSlot[i]) : aSlot[i];
   }
   pList->pList = p;
+
+  /* C Edition, phase 1: gather compaction (pure C, single thread).
+  **
+  ** After the merge sort above the list is in sorted order logically, but the
+  ** records are physically scattered wherever they were inserted, so the
+  ** output iteration (sqlite3VdbeSorterNext walking u.pNext) does one random
+  ** memory access per record — the measured ORDER BY bottleneck.  Copy the
+  ** records into one fresh contiguous buffer in sorted order and relink
+  ** u.pNext, so the output walk reads memory sequentially.
+  **
+  ** This does not change the sort order at all (it runs on the already-sorted
+  ** list), so the result is byte-identical to stock by construction.  It runs
+  ** for any key shape and collation.  Skipped when:
+  **   - the sorter has spilled to PMAs (list is written sequentially to a
+  **     temp file anyway, compaction buys nothing),
+  **   - fewer than 2000 records (not worth the copy),
+  **   - total size exceeds the int range of iMemory/nMemory (~2GB),
+  **   - the buffer allocation fails (clean fallback: list stays as-is).
+  ** Memory ownership afterwards is always one bulk block (pList->aMemory),
+  ** in both original modes (bulk realloc'd block, or per-record mallocs which
+  ** are freed here one by one). */
+  if( p && pTask->pSorter->bUsePMA==0 && pTask->pUnpacked->errCode==SQLITE_OK ){
+    i64 totalSize = 0;              /* bytes needed to compact all records */
+    size_t nElem = 0;
+    SorterRecord *q;
+    for(q=p; q; q=q->u.pNext){
+      nElem++;
+      totalSize += (16 + (i64)q->nVal + 7) & ~(i64)7;
+    }
+    if( nElem>=2000 && totalSize<=(i64)0x7fffff00 ){
+      u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
+      if( newMem ){
+        int _uto = ultra_timing_on();
+        double _ut0 = _uto ? ultra_wall() : 0;
+        u8 *oldMem = pList->aMemory;
+        u8 *dst = newMem;
+        SorterRecord *pNextRec;
+        for(q=p; q; q=pNextRec){
+          i64 sz = (16 + (i64)q->nVal + 7) & ~(i64)7;
+          pNextRec = q->u.pNext;
+          memcpy(dst, q, 16 + q->nVal);
+          ((SorterRecord*)dst)->u.pNext =
+              pNextRec ? (SorterRecord*)(dst + sz) : 0;
+          if( oldMem==0 ) sqlite3_free(q);
+          dst += sz;
+        }
+        if( oldMem ) sqlite3_free(oldMem);
+        pList->aMemory = newMem;
+        pList->pList = (SorterRecord*)newMem;
+        pTask->pSorter->nMemory = (int)totalSize;
+        pTask->pSorter->iMemory = (int)totalSize;
+        if( _uto ){
+          fprintf(stderr, "[ultraC] compact n=%zu bytes=%lld time=%.3f\n",
+                  nElem, (long long)totalSize, ultra_wall()-_ut0);
+        }
+      }
+    }
+  }
   return pTask->pUnpacked->errCode;
 }
 
