@@ -106688,6 +106688,182 @@ static void ultraInt1MergeSort(UltraIntKey1 *a, UltraIntKey1 *tmp,
   if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKey1));
 }
 
+/* C Edition, phase 3: two- and three-key INTEGER fast path.
+**
+** One element per sorter record: the first nKey decoded integer keys plus
+** the record pointer. k[2] stays 0 on 2-key sorts, so a single comparator
+** and merge sort cover both key counts (equal k[2] falls through to the
+** stable tie rule). */
+typedef struct UltraIntKeyN UltraIntKeyN;
+struct UltraIntKeyN {
+  i64 k[3];             /* decoded integer keys; k[2] stays 0 on 2-key sorts */
+  SorterRecord *rec;    /* the record itself */
+};
+
+/* Decode the first nKey (2 or 3) fields of pRec as integers into aOut[].
+** Returns 0 on success, 1 if ANY of those fields is not a plain integer —
+** NULL (serial 0), REAL (7), TEXT/BLOB (>=10) or a malformed header — in
+** which case the caller must fall back to the stock merge sort. Unlike the
+** first field (whose type is pinned by typeMask==SORTER_TYPE_INTEGER),
+** fields 2..3 can hold anything, so every field is validated here. This
+** also makes collation and BIGNULL flags on those fields irrelevant: both
+** only ever affect TEXT respectively NULL values, and any record carrying
+** one is rejected. Bounds discipline as in ultraInt1Decode: every accepted
+** serial type is a single-byte varint, so a set MSB rejects the record
+** before the varint reader can leave the validated header area. */
+static int ultraIntKeysDecode(SorterRecord *pRec, int nKey, i64 *aOut){
+  static const u8 aIntLen[10] = {0, 1, 2, 3, 4, 6, 8, 0, 0, 0};
+  const u8 *a = (const u8*)SRVAL(pRec);
+  u32 szHdr;
+  u8 n1;
+  int i;
+  i64 off;
+  if( pRec->nVal<2 ) return 1;
+  if( a[0]<0x80 ){
+    szHdr = a[0];
+    n1 = 1;
+  }else{
+    if( pRec->nVal<9 ) return 1;
+    n1 = sqlite3GetVarint32(a, &szHdr);
+  }
+  if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
+  off = szHdr;
+  for(i=0; i<nKey; i++){
+    u32 t;
+    if( (u32)n1+(u32)i>=szHdr ) return 1;  /* fewer fields than keys */
+    t = a[n1+i];
+    if( t>=0x80 ) return 1;
+    if( t==0 || t==7 || t>9 ) return 1;
+    if( off+aIntLen[t] > (i64)pRec->nVal ) return 1;
+    aOut[i] = vdbeRecordDecodeInt(t, &a[off]);
+    off += aIntLen[t];
+  }
+  return 0;
+}
+
+/* Strict "x sorts before y" under per-key direction flags. Returns 0 on a
+** full tie, which the merge below resolves by taking the left run first —
+** the stability rule that reproduces stock output on duplicates. */
+static int ultraIntNLess(const UltraIntKeyN *x, const UltraIntKeyN *y,
+                         const int *aDesc){
+  int i;
+  for(i=0; i<3; i++){
+    if( x->k[i]!=y->k[i] ){
+      return aDesc[i] ? (x->k[i]>y->k[i]) : (x->k[i]<y->k[i]);
+    }
+  }
+  return 0;
+}
+
+/* Stable bottom-up merge sort of a[0..n-1] by (k[0],k[1],k[2]) under the
+** per-key direction flags in aDesc[]. Same shape and overflow reasoning as
+** ultraInt1MergeSort (the caller caps n at 0x7fffff00/sizeof element). */
+static void ultraIntNMergeSort(UltraIntKeyN *a, UltraIntKeyN *tmp,
+                               size_t n, const int *aDesc){
+  UltraIntKeyN *src = a, *dst = tmp, *pSwap;
+  size_t w, i;
+  for(w=1; w<n; w*=2){
+    for(i=0; i<n; i+=2*w){
+      size_t mid = (i+w<n) ? i+w : n;
+      size_t hi  = (i+2*w<n) ? i+2*w : n;
+      size_t l = i, r = mid, o = i;
+      while( l<mid && r<hi ){
+        dst[o++] = ultraIntNLess(&src[r], &src[l], aDesc)
+                     ? src[r++] : src[l++];
+      }
+      while( l<mid ) dst[o++] = src[l++];
+      while( r<hi )  dst[o++] = src[r++];
+    }
+    pSwap = src; src = dst; dst = pSwap;
+  }
+  if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKeyN));
+}
+
+/* Hand a freshly computed sort order back to the sorter. aKeyed is an
+** array of nElem stride-byte elements in final sorted order, each holding
+** its SorterRecord pointer at byte offset offRec (this indirect shape lets
+** the 16- and 32-byte keyed layouts share one implementation). pOrig is
+** the original, still-unmodified record list.
+**
+** Default behaviour links the records' pNext chain in sorted order and
+** points pList->pList at the first one. Under ULTRA_INT1_GATHER (flag name
+** kept from the single-key experiment; it covers every INT key count) the
+** records are instead compacted into one contiguous buffer in sorted
+** order, so the output pass reads memory sequentially. On any refusal
+** (>2GB or OOM) it degrades to the relink — never to the stock sort,
+** since the sort itself already succeeded. Returns 1 if the records were
+** compacted, 0 if relink-only. */
+static int ultraSorterRelinkSorted(
+  SortSubtask *pTask,
+  SorterList *pList,
+  SorterRecord *pOrig,
+  u8 *aKeyed,
+  size_t nElem,
+  size_t stride,
+  size_t offRec
+){
+#define ULTRA_KEYED_REC(j) (*(SorterRecord**)(aKeyed + (j)*stride + offRec))
+  size_t j;
+#ifdef ULTRA_INT1_GATHER
+  {
+    /* totalSize cannot overflow i64: the caller's element cap bounds the
+    ** count below 2^28 and each record is under 2^31 bytes, so the sum
+    ** stays below 2^59. The <=0x7fffff00 check then rejects anything
+    ** beyond the sqlite3_malloc64 comfort zone. */
+    i64 totalSize = 0;
+    for(j=0; j<nElem; j++){
+      totalSize += (16 + (i64)ULTRA_KEYED_REC(j)->nVal + 7) & ~(i64)7;
+    }
+    if( totalSize>0 && totalSize<=(i64)0x7fffff00 ){
+      u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
+      if( newMem ){
+        u8 *oldMem = pList->aMemory;
+        u8 *dst = newMem;
+        for(j=0; j<nElem; j++){
+          SorterRecord *r = ULTRA_KEYED_REC(j);
+          i64 sz = (16 + (i64)r->nVal + 7) & ~(i64)7;
+          memcpy(dst, r, 16 + r->nVal);
+          ((SorterRecord*)dst)->u.pNext =
+              (j+1<nElem) ? (SorterRecord*)(dst+sz) : 0;
+          dst += sz;
+        }
+        /* Free old per-record allocations by walking the original
+        ** (still intact) list rather than in sorted-key order. This
+        ** tends to be allocator/cache friendlier than millions of frees
+        ** in key order; correctness does not depend on any particular
+        ** address order. In bulk mode the whole block is freed at
+        ** once instead. */
+        if( oldMem==0 ){
+          SorterRecord *rr = pOrig;
+          while( rr ){
+            SorterRecord *rn = rr->u.pNext;
+            sqlite3_free(rr);
+            rr = rn;
+          }
+        }else{
+          sqlite3_free(oldMem);
+        }
+        pList->aMemory = newMem;
+        pList->pList = (SorterRecord*)newMem;
+        pTask->pSorter->nMemory = (int)totalSize;
+        pTask->pSorter->iMemory = (int)totalSize;
+        return 1;
+      }
+    }
+  }
+#else
+  UNUSED_PARAMETER(pTask);
+  UNUSED_PARAMETER(pOrig);
+#endif /* ULTRA_INT1_GATHER */
+  for(j=0; j+1<nElem; j++){
+    ULTRA_KEYED_REC(j)->u.pNext = ULTRA_KEYED_REC(j+1);
+  }
+  ULTRA_KEYED_REC(nElem-1)->u.pNext = 0;
+  pList->pList = ULTRA_KEYED_REC(0);
+  return 0;
+#undef ULTRA_KEYED_REC
+}
+
 static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
   int i;
   SorterRecord *p;
@@ -106766,81 +106942,87 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           if(_uto) _ut1 = ultra_wall();
           ultraInt1MergeSort(keyed, tmp, nElem, desc);
           if(_uto) _ut2 = ultra_wall();
-#ifdef ULTRA_INT1_GATHER
-          /* A/B experiment (separate binary): after the fast sort, also
-          ** compact the records into one contiguous buffer in sorted order,
-          ** so the output iteration reads memory sequentially. Measures
-          ** whether the "missing half" vs Rust (output pointer-chasing) is
-          ** recoverable by a serial gather. On any refusal (>2GB or OOM)
-          ** fall through to the relink-only variant below, NOT to the
-          ** stock sort — the sort itself already succeeded. */
           {
-            /* totalSize cannot overflow i64: the nElem cap above bounds the
-            ** count below 2^27 and each record is under 2^31 bytes, so the
-            ** sum stays below 2^58. The <=0x7fffff00 check then rejects
-            ** anything beyond the sqlite3_malloc64 comfort zone. */
-            i64 totalSize = 0;
-            for(j=0; j<nElem; j++){
-              totalSize += (16 + (i64)keyed[j].rec->nVal + 7) & ~(i64)7;
+            int gathered = ultraSorterRelinkSorted(pTask, pList, p,
+                (u8*)keyed, nElem, sizeof(UltraIntKey1),
+                offsetof(UltraIntKey1, rec));
+            sqlite3_free(tmp);
+            sqlite3_free(keyed);
+            if(_uto){
+              fprintf(stderr,
+                "[ultraC] int1 n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
+                nElem, _ut1-_ut0, _ut2-_ut1,
+                gathered ? "gather" : "relink", ultra_wall()-_ut2);
             }
-            if( totalSize>0 && totalSize<=(i64)0x7fffff00 ){
-              u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
-              if( newMem ){
-                u8 *oldMem = pList->aMemory;
-                u8 *dst = newMem;
-                for(j=0; j<nElem; j++){
-                  SorterRecord *r = keyed[j].rec;
-                  i64 sz = (16 + (i64)r->nVal + 7) & ~(i64)7;
-                  memcpy(dst, r, 16 + r->nVal);
-                  ((SorterRecord*)dst)->u.pNext =
-                      (j+1<nElem) ? (SorterRecord*)(dst+sz) : 0;
-                  dst += sz;
-                }
-                /* Free old per-record allocations by walking the original
-                ** (still intact) list rather than in sorted-key order. This
-                ** tends to be allocator/cache friendlier than 10M frees in
-                ** key order; correctness does not depend on any particular
-                ** address order. In bulk mode the whole block is freed at
-                ** once instead. */
-                if( oldMem==0 ){
-                  SorterRecord *rr = p;
-                  while( rr ){
-                    SorterRecord *rn = rr->u.pNext;
-                    sqlite3_free(rr);
-                    rr = rn;
-                  }
-                }else{
-                  sqlite3_free(oldMem);
-                }
-                pList->aMemory = newMem;
-                pList->pList = (SorterRecord*)newMem;
-                pTask->pSorter->nMemory = (int)totalSize;
-                pTask->pSorter->iMemory = (int)totalSize;
-                sqlite3_free(tmp);
-                sqlite3_free(keyed);
-                if(_uto){
-                  fprintf(stderr,
-                    "[ultraC] int1 n=%zu decode=%.3f sort=%.3f gather=%.3f\n",
-                    nElem, _ut1-_ut0, _ut2-_ut1, ultra_wall()-_ut2);
-                }
-                return pTask->pUnpacked->errCode;
-              }
+            return pTask->pUnpacked->errCode;
+          }
+        }
+      }
+      sqlite3_free(tmp);
+      sqlite3_free(keyed);
+    }
+  }
+
+  /* C Edition, phase 3: two-/three-key INTEGER predecode + stable merge
+  ** sort. Guarded like the single-key path above, except that typeMask
+  ** only pins the FIRST field's type — the remaining key fields are
+  ** validated per record inside ultraIntKeysDecode and any non-integer
+  ** value (NULL/REAL/TEXT/BLOB) falls through to the stock sort. */
+  if( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
+   && (pTask->pSorter->pKeyInfo->nKeyField==2
+    || pTask->pSorter->pKeyInfo->nKeyField==3)
+   && pTask->pSorter->bStable==0
+   && pTask->pSorter->bUsePMA==0
+  ){
+    int nKey = pTask->pSorter->pKeyInfo->nKeyField;
+    size_t nElem = 0;
+    SorterRecord *q;
+    for(q=p; q; q=q->u.pNext) nElem++;
+    /* Memory footprint: two transient arrays of 32 bytes per record,
+    ** freed before returning. Cap rationale as in the single-key path. */
+    if( nElem>=2000 && nElem<=(size_t)(0x7fffff00/sizeof(UltraIntKeyN)) ){
+      UltraIntKeyN *keyed = (UltraIntKeyN*)
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKeyN));
+      UltraIntKeyN *tmp = keyed ? (UltraIntKeyN*)
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKeyN)) : 0;
+      if( keyed && tmp ){
+        int _uto = ultra_timing_on();
+        double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
+        int ok = 1;
+        size_t j = nElem;
+        /* Fill back-to-front so keyed[] is in insertion order; see the
+        ** single-key path for the stability reasoning. */
+        for(q=p; q && ok; q=q->u.pNext){
+          j--;
+          keyed[j].rec = q;
+          keyed[j].k[2] = 0;
+          ok = !ultraIntKeysDecode(q, nKey, keyed[j].k);
+        }
+        if( ok ){
+          int aDesc[3];
+          int iKey;
+          for(iKey=0; iKey<3; iKey++){
+            aDesc[iKey] = iKey<nKey
+              && (pTask->pSorter->pKeyInfo->aSortFlags[iKey]
+                  & KEYINFO_ORDER_DESC)!=0;
+          }
+          if(_uto) _ut1 = ultra_wall();
+          ultraIntNMergeSort(keyed, tmp, nElem, aDesc);
+          if(_uto) _ut2 = ultra_wall();
+          {
+            int gathered = ultraSorterRelinkSorted(pTask, pList, p,
+                (u8*)keyed, nElem, sizeof(UltraIntKeyN),
+                offsetof(UltraIntKeyN, rec));
+            sqlite3_free(tmp);
+            sqlite3_free(keyed);
+            if(_uto){
+              fprintf(stderr,
+                "[ultraC] int%d n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
+                nKey, nElem, _ut1-_ut0, _ut2-_ut1,
+                gathered ? "gather" : "relink", ultra_wall()-_ut2);
             }
+            return pTask->pUnpacked->errCode;
           }
-#endif /* ULTRA_INT1_GATHER */
-          for(j=0; j<nElem-1; j++){
-            keyed[j].rec->u.pNext = keyed[j+1].rec;
-          }
-          keyed[nElem-1].rec->u.pNext = 0;
-          pList->pList = keyed[0].rec;
-          sqlite3_free(tmp);
-          sqlite3_free(keyed);
-          if(_uto){
-            fprintf(stderr,
-              "[ultraC] int1 n=%zu decode=%.3f sort=%.3f relink=%.3f\n",
-              nElem, _ut1-_ut0, _ut2-_ut1, ultra_wall()-_ut2);
-          }
-          return pTask->pUnpacked->errCode;
         }
       }
       sqlite3_free(tmp);
