@@ -108239,6 +108239,196 @@ static void ultraText1MergeSort(UltraTextKey1 *a, UltraTextKey1 *tmp,
   if( src!=a ) memcpy(a, src, n*sizeof(UltraTextKey1));
 }
 
+/* C Edition, phase 5 (prototype): parallel keyed-array sort.
+**
+** Only the sort stage of the fast paths above is parallelized; decode,
+** relink/gather and every guard stay untouched. The array is split into
+** T contiguous chunks (still in insertion order), each chunk is sorted by
+** the existing serial merge sort, then adjacent runs are merged pairwise,
+** one pass per doubling, with the SAME strict "right sorts before left"
+** predicates as the serial sorts. A tie therefore always keeps the left
+** run, i.e. the lower original index, so the parallel result is
+** bit-identical to the serial one (and to stock) on duplicates.
+**
+** Thread policy (A+B):
+**  (A) The thread budget follows SQLite: pSorter->nTask, which
+**      vdbeSorterInit derives from PRAGMA threads
+**      (db->aLimit[SQLITE_LIMIT_WORKER_THREADS]) and which is already 1
+**      when threads are disabled, unavailable (SQLITE_THREADSAFE=0,
+**      single-thread mode) or when temp_store is in memory.
+**  (B) ULTRA_SORT_THREADS=N in the environment overrides (A) as a
+**      dev/benchmark knob only; unset means no override.
+** Workers run pure array code on disjoint index ranges (no SQLite state,
+** no allocation), created/joined with SQLite's own thread primitives; a
+** failed create just runs that job inline on the main thread. Under
+** SQLITE_MAX_WORKER_THREADS==0 everything runs serially. */
+typedef struct UltraPSortJob UltraPSortJob;
+struct UltraPSortJob {
+  u8 kind;              /* 1=UltraIntKey1, 2=UltraIntKeyN, 3=UltraTextKey1 */
+  u8 isMerge;           /* 0 = sort chunk [lo,hi); 1 = merge [lo,mid,hi) */
+  void *pA;             /* sort: array base; merge: source base */
+  void *pB;             /* sort: scratch base; merge: destination base */
+  size_t lo, mid, hi;
+  int desc;             /* kinds 1 and 3 */
+  const int *aDesc;     /* kind 2 */
+};
+
+static void ultraInt1MergeRun(UltraIntKey1 *src, UltraIntKey1 *dst,
+                              size_t lo, size_t mid, size_t hi, int desc){
+  size_t l = lo, r = mid, o = lo;
+  if( desc ){
+    while( l<mid && r<hi ) dst[o++] = (src[r].k > src[l].k) ? src[r++] : src[l++];
+  }else{
+    while( l<mid && r<hi ) dst[o++] = (src[r].k < src[l].k) ? src[r++] : src[l++];
+  }
+  while( l<mid ) dst[o++] = src[l++];
+  while( r<hi )  dst[o++] = src[r++];
+}
+static void ultraIntNMergeRun(UltraIntKeyN *src, UltraIntKeyN *dst,
+                              size_t lo, size_t mid, size_t hi,
+                              const int *aDesc){
+  size_t l = lo, r = mid, o = lo;
+  while( l<mid && r<hi ){
+    dst[o++] = ultraIntNLess(&src[r], &src[l], aDesc) ? src[r++] : src[l++];
+  }
+  while( l<mid ) dst[o++] = src[l++];
+  while( r<hi )  dst[o++] = src[r++];
+}
+static void ultraText1MergeRun(UltraTextKey1 *src, UltraTextKey1 *dst,
+                               size_t lo, size_t mid, size_t hi, int desc){
+  size_t l = lo, r = mid, o = lo;
+  while( l<mid && r<hi ){
+    int takeRight = desc ? ultraText1Less(&src[l], &src[r])
+                         : ultraText1Less(&src[r], &src[l]);
+    dst[o++] = takeRight ? src[r++] : src[l++];
+  }
+  while( l<mid ) dst[o++] = src[l++];
+  while( r<hi )  dst[o++] = src[r++];
+}
+
+static void *ultraPSortWorker(void *pArg){
+  UltraPSortJob *pJ = (UltraPSortJob*)pArg;
+  if( pJ->isMerge==0 ){
+    size_t n = pJ->hi - pJ->lo;
+    switch( pJ->kind ){
+      case 1: ultraInt1MergeSort(((UltraIntKey1*)pJ->pA)+pJ->lo,
+                  ((UltraIntKey1*)pJ->pB)+pJ->lo, n, pJ->desc); break;
+      case 2: ultraIntNMergeSort(((UltraIntKeyN*)pJ->pA)+pJ->lo,
+                  ((UltraIntKeyN*)pJ->pB)+pJ->lo, n, pJ->aDesc); break;
+      default: ultraText1MergeSort(((UltraTextKey1*)pJ->pA)+pJ->lo,
+                  ((UltraTextKey1*)pJ->pB)+pJ->lo, n, pJ->desc); break;
+    }
+  }else{
+    switch( pJ->kind ){
+      case 1: ultraInt1MergeRun((UltraIntKey1*)pJ->pA, (UltraIntKey1*)pJ->pB,
+                  pJ->lo, pJ->mid, pJ->hi, pJ->desc); break;
+      case 2: ultraIntNMergeRun((UltraIntKeyN*)pJ->pA, (UltraIntKeyN*)pJ->pB,
+                  pJ->lo, pJ->mid, pJ->hi, pJ->aDesc); break;
+      default: ultraText1MergeRun((UltraTextKey1*)pJ->pA, (UltraTextKey1*)pJ->pB,
+                  pJ->lo, pJ->mid, pJ->hi, pJ->desc); break;
+    }
+  }
+  return 0;
+}
+
+/* Run aJob[0..nJob-1]: jobs 1.. in worker threads, job 0 inline on the
+** calling thread. Thread creation failure degrades that one job to an
+** inline run. Join provides the memory barrier before results are read. */
+static void ultraPSortRun(UltraPSortJob *aJob, int nJob){
+#if SQLITE_MAX_WORKER_THREADS>0
+  SQLiteThread *aThr[16];
+  int i;
+  assert( nJob<=16 );
+  for(i=1; i<nJob; i++){
+    if( sqlite3ThreadCreate(&aThr[i], ultraPSortWorker, &aJob[i])!=SQLITE_OK ){
+      aThr[i] = 0;
+      ultraPSortWorker(&aJob[i]);
+    }
+  }
+  ultraPSortWorker(&aJob[0]);
+  for(i=1; i<nJob; i++){
+    if( aThr[i] ){
+      void *pRet = 0;
+      sqlite3ThreadJoin(aThr[i], &pRet);
+    }
+  }
+#else
+  int i;
+  for(i=0; i<nJob; i++) ultraPSortWorker(&aJob[i]);
+#endif
+}
+
+/* Decide how many parallel jobs to use for a sort of nElem elements.
+** Returns 1 (fully serial) unless a thread budget exists and the array is
+** big enough that the fixed thread cost is noise. */
+static int ultraParThreadCount(VdbeSorter *pSorter, size_t nElem){
+  static int envT = -2;   /* -2 unread; -1 unset; >0 override */
+  static i64 envMin = -2; /* dev knob: parallel threshold override */
+  int T;
+  if( envT==-2 ){
+    const char *z = getenv("ULTRA_SORT_THREADS");
+    envT = (z && z[0]) ? atoi(z) : -1;
+    z = getenv("ULTRA_SORT_MIN");
+    envMin = (z && z[0]) ? atoi(z) : -1;
+  }
+  T = pSorter->nTask;                /* (A) PRAGMA threads, via init */
+  if( envT>0 ) T = envT;             /* (B) dev/benchmark override */
+  if( T>16 ) T = 16;
+  if( T<2 || nElem<(envMin>0 ? (size_t)envMin : 500000) ) return 1;
+  while( T>1 && nElem/(size_t)T < (envMin>0 ? 1024 : 32768) ) T--;
+  return T;
+}
+
+/* Sort the keyed array: parallel when the policy above allows it,
+** otherwise exactly the serial sort the fast paths used before. */
+static void ultraParSort(u8 kind, void *a, void *tmp, size_t nElem,
+                         size_t szElem, int desc, const int *aDesc,
+                         VdbeSorter *pSorter){
+  int T = ultraParThreadCount(pSorter, nElem);
+  UltraPSortJob aJob[16];
+  size_t C, w, lo;
+  void *src, *dst;
+  int nJob;
+  if( T<2 ){
+    switch( kind ){
+      case 1: ultraInt1MergeSort((UltraIntKey1*)a, (UltraIntKey1*)tmp,
+                                 nElem, desc); break;
+      case 2: ultraIntNMergeSort((UltraIntKeyN*)a, (UltraIntKeyN*)tmp,
+                                 nElem, aDesc); break;
+      default: ultraText1MergeSort((UltraTextKey1*)a, (UltraTextKey1*)tmp,
+                                   nElem, desc); break;
+    }
+    return;
+  }
+  C = (nElem + (size_t)T - 1)/(size_t)T;
+  nJob = 0;
+  for(lo=0; lo<nElem; lo+=C){
+    UltraPSortJob *pJ = &aJob[nJob++];
+    pJ->kind = kind; pJ->isMerge = 0;
+    pJ->pA = a; pJ->pB = tmp;
+    pJ->lo = lo; pJ->mid = 0;
+    pJ->hi = (lo+C<nElem) ? lo+C : nElem;
+    pJ->desc = desc; pJ->aDesc = aDesc;
+  }
+  ultraPSortRun(aJob, nJob);
+  src = a; dst = tmp;
+  for(w=C; w<nElem; w*=2){
+    nJob = 0;
+    for(lo=0; lo<nElem; lo+=2*w){
+      UltraPSortJob *pJ = &aJob[nJob++];
+      pJ->kind = kind; pJ->isMerge = 1;
+      pJ->pA = src; pJ->pB = dst;
+      pJ->lo = lo;
+      pJ->mid = (lo+w<nElem) ? lo+w : nElem;   /* mid==hi: plain copy */
+      pJ->hi  = (lo+2*w<nElem) ? lo+2*w : nElem;
+      pJ->desc = desc; pJ->aDesc = aDesc;
+    }
+    ultraPSortRun(aJob, nJob);
+    { void *pSwap = src; src = dst; dst = pSwap; }
+  }
+  if( src!=a ) memcpy(a, src, nElem*szElem);
+}
+
 /* Hand a freshly computed sort order back to the sorter. aKeyed is an
 ** array of nElem stride-byte elements in final sorted order, each holding
 ** its SorterRecord pointer at byte offset offRec (this indirect shape lets
@@ -108401,7 +108591,8 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           int desc =
             (pTask->pSorter->pKeyInfo->aSortFlags[0] & KEYINFO_ORDER_DESC)!=0;
           if(_uto) _ut1 = ultra_wall();
-          ultraInt1MergeSort(keyed, tmp, nElem, desc);
+          ultraParSort(1, keyed, tmp, nElem, sizeof(UltraIntKey1),
+                       desc, 0, pTask->pSorter);
           if(_uto) _ut2 = ultra_wall();
           {
             int gathered = ultraSorterRelinkSorted(pTask, pList, p,
@@ -108468,7 +108659,8 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
                   & KEYINFO_ORDER_DESC)!=0;
           }
           if(_uto) _ut1 = ultra_wall();
-          ultraIntNMergeSort(keyed, tmp, nElem, aDesc);
+          ultraParSort(2, keyed, tmp, nElem, sizeof(UltraIntKeyN),
+                       0, aDesc, pTask->pSorter);
           if(_uto) _ut2 = ultra_wall();
           {
             int gathered = ultraSorterRelinkSorted(pTask, pList, p,
@@ -108529,7 +108721,8 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
           ** be set here (init guard), so this is exactly DESC. */
           int desc = pTask->pSorter->pKeyInfo->aSortFlags[0]!=0;
           if(_uto) _ut1 = ultra_wall();
-          ultraText1MergeSort(keyed, tmp, nElem, desc);
+          ultraParSort(3, keyed, tmp, nElem, sizeof(UltraTextKey1),
+                       desc, 0, pTask->pSorter);
           if(_uto) _ut2 = ultra_wall();
           {
             int gathered = ultraSorterRelinkSorted(pTask, pList, p,
