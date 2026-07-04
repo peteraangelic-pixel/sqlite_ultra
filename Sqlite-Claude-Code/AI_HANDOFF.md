@@ -29,6 +29,7 @@ Rust pozostaje jako proof-of-concept i punkt odniesienia w benchmarkach.
 | `c-port` | czysty C na 3.51.1, INT 1/2/3-key predecode+gather (fazy 2–3) | tag `c-port-int123-v0` |
 | `c-port-3533-port` | **GŁÓWNY STABILNY KIERUNEK**: C-port INT1/2/3 na SQLite 3.53.3 | tag `c-port-3533-int123-v0`; natywny harness 3.53.3: subset 1472/1472, pełny veryquick ~306k testów **0 regresji vs stock** (szczegóły `PORT_3533_REPORT.md`) |
 | `c-port-text1` | + TEXT 1-key BINARY w czystym C (faza 4) | tag `c-port-text1-v0`; poprawność domknięta (36/36 md5, subset 0 błędów), speedup umiarkowany 1,37–1,45× — **fundament pod fazę 5, NIE scalać do c-port-3533-port** |
+| `c-port-parsort-proto` | + faza 5: równoległy sort keyed-array + gather (wątki SQLite, polityka A+B: PRAGMA threads / env dev-only) | tagi `c-port-parsort-v0/v1`; **candidate performance branch**: TEXT 2,7× (2,33 s — szybciej niż Rust), INT2 3,4×; ciężka walidacja czysta (natywny veryquick ×2 domyślny+forced = fail-listy jak stock; stress quick 28/28 + medium 25/25; tortura remisów 2M bajt-w-bajt) — szczegóły `PARSORT_PROTO_REPORT.md`; NIE scalać do stabilnych bez decyzji użytkownika |
 | tag `text-fastpath-v0` | zamrożony zwalidowany stan TEXT (Rust) | punkt odniesienia |
 | tag `gather-stress-clean` | stan po przejściu stress heavy | punkt odniesienia |
 

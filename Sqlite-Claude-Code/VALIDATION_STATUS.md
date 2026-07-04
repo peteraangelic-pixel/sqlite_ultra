@@ -16,6 +16,12 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 > (gałąź `c-port-text1`, tag `c-port-text1-v0`) jest poprawny (36/36 md5, subset
 > 0 błędów), ale umiarkowany wydajnościowo (1,37–1,45×) — zostaje osobną gałęzią,
 > fundament pod fazę 5. Szczegóły: `PORT_3533_REPORT.md`.
+>
+> **Faza 5 (`c-port-parsort-proto`, tagi parsort-v0/v1):** równoległy sort keyed-array
+> + gather na wątkach SQLite — TEXT 2,7× (2,33 s), INT2 3,4×; walidacja: natywny
+> veryquick 3.53.3 w trybie domyślnym I z wymuszonym parallel — fail-listy identyczne
+> ze stockiem; stress_gather quick 28/28 / medium 25/25; tortura remisów 2M all-equal
+> bajt-w-bajt. Status: candidate performance branch. Szczegóły: `PARSORT_PROTO_REPORT.md`.
 
 ## Podsumowanie
 
