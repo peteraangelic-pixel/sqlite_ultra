@@ -26,9 +26,19 @@ Rust pozostaje jako proof-of-concept i punkt odniesienia w benchmarkach.
 | `master` | baza projektu | historyczna |
 | `correctness-predecode` | INTEGER gather/predecode | zwalidowana pełnym `all.test` (~4,69 mln podtestów, 0 regresji) |
 | `text-fastpath` | + TEXT BINARY 1-key fast path | walidacja celowana (22 pliki/2864 podtesty + edge-case'y); **pełny all.test na buildzie TEXT: PENDING** |
-| `c-port` (planowana/istniejąca) | czysty C, faza 1: gather-only | wg `C_PORT_DESIGN.md` |
-| tag `text-fastpath-v0` | zamrożony zwalidowany stan TEXT | punkt odniesienia |
+| `c-port` | czysty C na 3.51.1, INT 1/2/3-key predecode+gather (fazy 2–3) | tag `c-port-int123-v0` |
+| `c-port-3533-port` | **GŁÓWNY STABILNY KIERUNEK**: C-port INT1/2/3 na SQLite 3.53.3 | tag `c-port-3533-int123-v0`; natywny harness 3.53.3: subset 1472/1472, pełny veryquick ~306k testów **0 regresji vs stock** (szczegóły `PORT_3533_REPORT.md`) |
+| `c-port-text1` | + TEXT 1-key BINARY w czystym C (faza 4) | tag `c-port-text1-v0`; poprawność domknięta (36/36 md5, subset 0 błędów), speedup umiarkowany 1,37–1,45× — **fundament pod fazę 5, NIE scalać do c-port-3533-port** |
+| tag `text-fastpath-v0` | zamrożony zwalidowany stan TEXT (Rust) | punkt odniesienia |
 | tag `gather-stress-clean` | stan po przejściu stress heavy | punkt odniesienia |
+
+**Uwaga (2026-07-04):** od gałęzi `c-port-*` na 3.53.3 biblioteka Rust (`lib.rs`,
+`Cargo.toml`, `target/`) NIE jest potrzebna do builda — czysty C, `gcc sqlite3.c shell.c`.
+Rust pozostaje tylko jako proof-of-concept na starych gałęziach (correctness-predecode,
+text-fastpath). **Odkrycie metodologiczne:** veryquick z aktywnym `date4.test` na tej
+maszynie NIE dochodzi do końca — budżet 1000 błędów przerywa bieg w środku date4
+(wykonuje ~59k z ~306k testów). Przed veryquick neutralizować date4 (ULTRA-ENV-SKIP),
+jak w metodologii all.test.
 
 **Merge `text-fastpath` → `correctness-predecode` jest WSTRZYMANY** decyzją użytkownika,
 dopóki pełny `all.test` nie przejdzie na buildzie TEXT (`testfixture_text.exe`) albo

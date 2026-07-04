@@ -5,6 +5,18 @@ dodatkowo gałąź `text-fastpath` (b59f7ac) — patrz sekcja TEXT na dole.
 Testowany artefakt: `sqlite3_ultra_gather.exe` / `testfixture_ultra.exe` (amalgamacja
 ULTRA + biblioteka Rust, SQLite 3.51.1).
 
+> **AKTUALIZACJA 2026-07-04 — C-port na SQLite 3.53.3 (bez Rusta):** aktualny główny
+> kierunek to gałąź `c-port-3533-port` (INT1/2/3, tag `c-port-3533-int123-v0`).
+> Natywny harness 3.53.3: podzbiór 1472/1472 × stock i c-port; pełny veryquick
+> (~306k testów, po środowiskowej neutralizacji date4) — **0 regresji vs stock**,
+> jedyna porażka `vtabH-3.1` środowiskowa, identyczna na stocku. Uwaga: veryquick
+> z AKTYWNYM date4 jest ucinany przez budżet 1000 błędów po ~59k testów — wcześniejsze
+> biegi veryquick (w tym te niżej w tym pliku) były w ten sposób ucięte; pełną
+> walidację i tak domknął all.test z date4 zneutralizowanym. TEXT1 w C
+> (gałąź `c-port-text1`, tag `c-port-text1-v0`) jest poprawny (36/36 md5, subset
+> 0 błędów), ale umiarkowany wydajnościowo (1,37–1,45×) — zostaje osobną gałęzią,
+> fundament pod fazę 5. Szczegóły: `PORT_3533_REPORT.md`.
+
 ## Podsumowanie
 
 | Zakres | Wynik |
