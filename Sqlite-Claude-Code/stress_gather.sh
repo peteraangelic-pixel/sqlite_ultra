@@ -64,8 +64,10 @@ echo "   ultra: $ULTRA"
 echo "============================================================"
 
 # --- klasyfikacja sciezki po stderr (wymaga ULTRA_TIMING=1 przy uruchomieniu) --
+# Markery: Rust drukuje "[ultra] gather"; czysty C drukuje "[ultraC] ... gather=X"
+# (kompakcja) albo "[ultraC] ... relink=X" (sort ultra, kompakcja odrzucona).
 classify() {
-  if   grep -q '\[ultra\] gather' "$1" 2>/dev/null; then echo gather
+  if   grep -qE '\[ultra\] gather|\[ultraC\].* gather=' "$1" 2>/dev/null; then echo gather
   elif grep -q '\[ultraC\]'       "$1" 2>/dev/null; then echo relink
   else echo fallback; fi
 }
@@ -253,7 +255,7 @@ leak_test() { # ITERS ROWS
   # jeden gather na iteracje (pelny sort); zapytanie z LIMIT nie uzywa
   # VdbeSorter (efemeryczny b-tree), wiec nie liczy sie do gather
   local ngather
-  ngather=$(grep -c '\[ultra\] gather' "$TMP/leak.err")
+  ngather=$(grep -cE '\[ultra\] gather|\[ultraC\].* gather=' "$TMP/leak.err")
   if [ "$ngather" -lt "$iters" ]; then
     report FAIL "q3 leak ($iters iter)" "$got" "gather tylko w $ngather/$iters sortow"; return
   fi
