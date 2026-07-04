@@ -108145,6 +108145,100 @@ static void ultraIntNMergeSort(UltraIntKeyN *a, UltraIntKeyN *tmp,
   if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKeyN));
 }
 
+/* C Edition, phase 4: single-key TEXT (BINARY collation) fast path.
+**
+** One element per sorter record. pfx holds the first eight content bytes
+** big-endian, zero-padded on the right. Comparing two pfx values as u64s
+** is exactly memcmp-then-shorter-first restricted to the first eight
+** bytes: right-padding with zero only ever decides against a string whose
+** real bytes continue, matching the "shorter sorts first on a common
+** prefix" rule (an embedded NUL byte in the longer string compares equal
+** to the padding, and the tie then falls through to the full comparison
+** below, which resolves it by length just like stock). */
+typedef struct UltraTextKey1 UltraTextKey1;
+struct UltraTextKey1 {
+  u64 pfx;              /* first 8 content bytes, big-endian, zero-padded */
+  const u8 *z;          /* text content (database encoding, as stored) */
+  u32 n;                /* content length in bytes */
+  SorterRecord *rec;    /* the record itself */
+};
+
+/* Decode the first field of pRec as TEXT. Returns 0 on success, 1 on
+** anything unexpected (caller falls back to the stock sort). The init
+** guard nAllField<13 caps the header at 1(szHdr) + 12 serial types of at
+** most 5 varint bytes each, so szHdr is always a single-byte varint --
+** the same assumption stock vdbeSorterCompareText hard-codes as p1[p1[0]].
+** The serial type itself CAN be a multi-byte varint (long strings). */
+static int ultraText1Decode(SorterRecord *pRec, UltraTextKey1 *pOut){
+  const u8 *a = (const u8*)SRVAL(pRec);
+  u32 szHdr, t, n;
+  u64 pfx;
+  u32 i;
+  if( pRec->nVal<2 ) return 1;
+  szHdr = a[0];
+  if( szHdr>=0x80 ) return 1;
+  if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal ) return 1;
+  if( a[1]<0x80 ){
+    t = a[1];
+  }else{
+    u8 nVar;
+    if( pRec->nVal<6 ) return 1;   /* room for a worst-case 5-byte varint */
+    nVar = sqlite3GetVarint32(&a[1], &t);
+    if( (u32)1+nVar>szHdr ) return 1;
+  }
+  if( t<13 || (t & 0x01)==0 ) return 1;   /* not TEXT (rejects reserved 11) */
+  n = (t-13)/2;
+  if( (i64)szHdr+(i64)n > (i64)pRec->nVal ) return 1;
+  pfx = 0;
+  for(i=0; i<8 && i<n; i++) pfx = (pfx<<8) | a[szHdr+i];
+  if( n<8 ) pfx <<= 8*(8-n);
+  pOut->pfx = pfx;
+  pOut->z = &a[szHdr];
+  pOut->n = n;
+  return 0;
+}
+
+/* Strict "x sorts before y" in ascending BINARY order: memcmp over the
+** common length, then shorter-first. Returns 0 on a full tie, which the
+** stable merge resolves by taking the left run first -- reproducing
+** stock, whose comparator returns 0 for equal single keys and lets its
+** stable list merge keep insertion order. */
+static int ultraText1Less(const UltraTextKey1 *x, const UltraTextKey1 *y){
+  u32 nMin;
+  int r;
+  if( x->pfx!=y->pfx ) return x->pfx < y->pfx;
+  if( x->n<=8 || y->n<=8 ) return x->n < y->n;
+  nMin = x->n<y->n ? x->n : y->n;
+  r = memcmp(x->z+8, y->z+8, nMin-8);
+  if( r ) return r<0;
+  return x->n < y->n;
+}
+
+/* Stable bottom-up merge sort of a[0..n-1]; desc flips the comparison
+** only, never the tie rule. Same shape and overflow reasoning as
+** ultraInt1MergeSort (the caller caps n at 0x7fffff00/sizeof element). */
+static void ultraText1MergeSort(UltraTextKey1 *a, UltraTextKey1 *tmp,
+                                size_t n, int desc){
+  UltraTextKey1 *src = a, *dst = tmp, *pSwap;
+  size_t w, i;
+  for(w=1; w<n; w*=2){
+    for(i=0; i<n; i+=2*w){
+      size_t mid = (i+w<n) ? i+w : n;
+      size_t hi  = (i+2*w<n) ? i+2*w : n;
+      size_t l = i, r = mid, o = i;
+      while( l<mid && r<hi ){
+        int takeRight = desc ? ultraText1Less(&src[l], &src[r])
+                             : ultraText1Less(&src[r], &src[l]);
+        dst[o++] = takeRight ? src[r++] : src[l++];
+      }
+      while( l<mid ) dst[o++] = src[l++];
+      while( r<hi )  dst[o++] = src[r++];
+    }
+    pSwap = src; src = dst; dst = pSwap;
+  }
+  if( src!=a ) memcpy(a, src, n*sizeof(UltraTextKey1));
+}
+
 /* Hand a freshly computed sort order back to the sorter. aKeyed is an
 ** array of nElem stride-byte elements in final sorted order, each holding
 ** its SorterRecord pointer at byte offset offRec (this indirect shape lets
@@ -108386,6 +108480,67 @@ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
               fprintf(stderr,
                 "[ultraC] int%d n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
                 nKey, nElem, _ut1-_ut0, _ut2-_ut1,
+                gathered ? "gather" : "relink", ultra_wall()-_ut2);
+            }
+            return pTask->pUnpacked->errCode;
+          }
+        }
+      }
+      sqlite3_free(tmp);
+      sqlite3_free(keyed);
+    }
+  }
+
+  /* C Edition, phase 4: single-key TEXT (BINARY collation) fast path.
+  ** Guarded like the INT paths. typeMask==SORTER_TYPE_TEXT guarantees every
+  ** record's first field is a TEXT serial type and that key 0 uses the
+  ** default (BINARY) collation with no BIGNULL (vdbeSorterInit sets the
+  ** mask only under those conditions; sqlite3VdbeSorterWrite narrows it per
+  ** record). Decode surprises fall through to the stock sort. */
+  if( pTask->pSorter->typeMask==SORTER_TYPE_TEXT
+   && pTask->pSorter->pKeyInfo->nKeyField==1
+   && pTask->pSorter->bStable==0
+   && pTask->pSorter->bUsePMA==0
+  ){
+    size_t nElem = 0;
+    SorterRecord *q;
+    for(q=p; q; q=q->u.pNext) nElem++;
+    /* Memory footprint: two transient arrays of 32 bytes per record,
+    ** freed before returning. Cap rationale as in the INT paths. */
+    if( nElem>=2000 && nElem<=(size_t)(0x7fffff00/sizeof(UltraTextKey1)) ){
+      UltraTextKey1 *keyed = (UltraTextKey1*)
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraTextKey1));
+      UltraTextKey1 *tmp = keyed ? (UltraTextKey1*)
+          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraTextKey1)) : 0;
+      if( keyed && tmp ){
+        int _uto = ultra_timing_on();
+        double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
+        int ok = 1;
+        size_t j = nElem;
+        /* Fill back-to-front so keyed[] is in insertion order; see the
+        ** INT1 path for the stability reasoning. */
+        for(q=p; q && ok; q=q->u.pNext){
+          j--;
+          keyed[j].rec = q;
+          ok = !ultraText1Decode(q, &keyed[j]);
+        }
+        if( ok ){
+          /* Stock reverses on any nonzero aSortFlags[0]; BIGNULL cannot
+          ** be set here (init guard), so this is exactly DESC. */
+          int desc = pTask->pSorter->pKeyInfo->aSortFlags[0]!=0;
+          if(_uto) _ut1 = ultra_wall();
+          ultraText1MergeSort(keyed, tmp, nElem, desc);
+          if(_uto) _ut2 = ultra_wall();
+          {
+            int gathered = ultraSorterRelinkSorted(pTask, pList, p,
+                (u8*)keyed, nElem, sizeof(UltraTextKey1),
+                offsetof(UltraTextKey1, rec));
+            sqlite3_free(tmp);
+            sqlite3_free(keyed);
+            if(_uto){
+              fprintf(stderr,
+                "[ultraC] text1 n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
+                nElem, _ut1-_ut0, _ut2-_ut1,
                 gathered ? "gather" : "relink", ultra_wall()-_ut2);
             }
             return pTask->pUnpacked->errCode;
