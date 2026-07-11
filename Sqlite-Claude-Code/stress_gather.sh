@@ -64,11 +64,14 @@ echo "   ultra: $ULTRA"
 echo "============================================================"
 
 # --- klasyfikacja sciezki po stderr (wymaga ULTRA_TIMING=1 przy uruchomieniu) --
-# Markery: Rust drukuje "[ultra] gather"; czysty C drukuje "[ultraC] ... gather=X"
-# (kompakcja) albo "[ultraC] ... relink=X" (sort ultra, kompakcja odrzucona).
+# Markery: Rust drukuje "[ultra] gather"; czysty C drukuje "[ultraC] intN/text1
+# ... gather=X" (kompakcja) albo "... relink=X" (sort ultra, kompakcja
+# odrzucona). Linia "[ultraC] pma ..." to diagnostyka faz spillu (galaz
+# c-port-pma-timing) — spill to fallback, wiec NIE jest markerem szybkiej
+# sciezki.
 classify() {
-  if   grep -qE '\[ultra\] gather|\[ultraC\].* gather=' "$1" 2>/dev/null; then echo gather
-  elif grep -q '\[ultraC\]'       "$1" 2>/dev/null; then echo relink
+  if   grep -qE '\[ultra\] gather|\[ultraC\] (int|text).* gather=' "$1" 2>/dev/null; then echo gather
+  elif grep -qE '\[ultraC\] (int|text)' "$1" 2>/dev/null; then echo relink
   else echo fallback; fi
 }
 

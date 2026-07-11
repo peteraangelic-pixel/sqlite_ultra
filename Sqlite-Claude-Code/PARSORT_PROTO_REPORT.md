@@ -4,6 +4,12 @@ Data: 2026-07-04. Gałąź `c-port-parsort-proto` (od `c-port-text1`/84a3963, ba
 port 3.53.3 + TEXT1). Status: **candidate performance branch — NIE gałąź stabilna,
 NIE scalać do `c-port-3533-port`.**
 
+> **AKTUALIZACJA 2026-07-05:** status powyżej NIEAKTUALNY. Po ukończonym pełnym
+> `all.test` (4,29 mln testów, 30 porażek — wyłącznie środowiskowe, patrz
+> `VALIDATION_STATUS.md`) użytkownik zaakceptował awans: `c-port-3533-port`
+> przesunięta fast-forwardem na e85009d (tag `c-port-parsort-v1-stable`).
+> Ten stan JEST linią stabilną.
+
 ## Wersje
 
 - **v0** (commit 7e6e002, tag `c-port-parsort-v0`): równoległy sort keyed-array —

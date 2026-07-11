@@ -1,5 +1,50 @@
 # SQLite Ultra — status walidacji
 
+## Migawka bieżącej walidacji (Current validation snapshot, 2026-07-05)
+
+Cztery rozłączne obszary — nie mieszać ich wyników:
+
+1. **C-port 3.53.3, linia stabilna (`c-port-3533-port`):** od 2026-07-05
+   (decyzja użytkownika) = pełny stan parsort (fast-forward do e85009d, tag
+   `c-port-parsort-v1-stable`) — walidacja tego stanu opisana w pkt 2.
+   Poprzedni konserwatywny stan INT1/2/3 (tag `c-port-3533-int123-v0`):
+   oficjalny podzbiór 1472/1472; pełny natywny veryquick 3.53.3 (~306k testów,
+   date4 zneutralizowany środowiskowo) — **0 regresji vs stock**, jedyna porażka
+   vtabH-3.1 środowiskowa, identyczna na stocku. Szczegóły: `PORT_3533_REPORT.md`.
+2. **Stan parsort (`c-port-parsort-proto` == e85009d, tagi
+   `c-port-parsort-v1-validated`/`v1-stable`; 2026-07-05 AWANSOWANY do linii
+   stabilnej):** natywny veryquick ×2 (tryb domyślny
+   + wymuszony parallel) — fail-listy identyczne ze stockiem; stress_gather
+   quick 28/28, medium 25/25; tortura remisów 2M bajt-w-bajt.
+   **Pełny `all.test` dla parsort: UKOŃCZONY 2026-07-05** — natywny harness
+   3.53.3 (`sqlite-src-3530300`, `testfixture_parsortg.exe` przebudowany
+   z amalgamacji na tagu, worktree `../sqlite_ultra_alltest_parsort`);
+   **4 291 368 testów, 30 porażek — wyłącznie znane rodziny środowiskowe**:
+   recoverfault-oom ×16 (base/memsubsys1/memsubsys2/no_mutex_try),
+   vtabH-3.1 ×7 (base/memsubsys1/memsubsys2/no_mutex_try/journaltest/
+   inmemory_journal/prepare), mmap ×7 (mm-backup4-3.3, mm-vacuum2-3.13,
+   mm-vtabH-3.1, mm-wal5-pragma/capi-2.3.{1,2}.8). Struktura fail-listy
+   identyczna z all.test stocka 3.51.1 (30 wpisów w tych samych rodzinach;
+   mmap nazwa-w-nazwę identyczne, ordinale recoverfault przesunięte przez
+   różnicę wersji), a vtabH-3.1 pada identycznie na stocku 3.53.3
+   (natywny veryquick). Zero porażek w obszarze sort/orderby/index.
+   Neutralizacje ULTRA-ENV-SKIP jak w metodologii 3.51.1: date4,
+   swarmvtabfault, pendingrace. **Świeżego stockowego baseline'u all.test
+   na 3.53.3 BRAK** — bieg porównawczy stocka tylko na decyzję użytkownika.
+   Log: `~/sqlite_testsuite/alltest_parsort_3533_20260705.log` (poza repo).
+   Szczegóły: `PARSORT_PROTO_REPORT.md`.
+3. **Pomiary/decyzje PMA (`c-port-pma-timing`):** gałąź instrumentacyjna (bez
+   zmian logiki); strategia A odrzucona, C1 odłożona, wątek akceleracji spillu
+   ZAMKNIĘTY — patrz blok „Rozbicie iter + decyzje" niżej i `PMA_TIMING_REPORT.md`.
+4. **Legacy Rust 3.51.1 (`correctness-predecode`, `text-fastpath`):**
+   **ZAMROŻONY decyzją użytkownika 2026-07-05** — historyczny proof-of-concept,
+   bez dalszego rozwoju i merge'u; pełny all.test (26 permutacji, ~4,69 mln
+   podtestów, 0 regresji) przeszedł na buildzie INTEGER (gather-correct-fast-real);
+   pełny all.test na buildzie TEXT nigdy nie ruszył i jest bezprzedmiotowy.
+   Sekcje niżej w tym pliku opisują głównie ten obszar (czytać jako archiwum).
+
+---
+
 Data: 2026-07-03. Wersja: `gather-correct-fast-real` (commit b09e7ad + fix REAL/float);
 dodatkowo gałąź `text-fastpath` (b59f7ac) — patrz sekcja TEXT na dole.
 Testowany artefakt: `sqlite3_ultra_gather.exe` / `testfixture_ultra.exe` (amalgamacja
@@ -22,6 +67,22 @@ ULTRA + biblioteka Rust, SQLite 3.51.1).
 > veryquick 3.53.3 w trybie domyślnym I z wymuszonym parallel — fail-listy identyczne
 > ze stockiem; stress_gather quick 28/28 / medium 25/25; tortura remisów 2M all-equal
 > bajt-w-bajt. Status: candidate performance branch. Szczegóły: `PARSORT_PROTO_REPORT.md`.
+>
+> **Pomiar ścieżki PMA (`c-port-pma-timing`, 2026-07-04):** instrumentacja faz spillu
+> (bez zmian logiki; bramki vs stock 3.53.3: run_tests 22/22, stress quick 28/28 —
+> na gałęziach 3.53.3 bramki wołać z `--orig ./sqlite3_3533_stock.exe`, domyślny
+> sqlite3.exe to 3.51.1 i daje fałszywe FAILe). Wynik 10M/domyślny cache: sort chunków
+> = 14% (TEXT) / 21% (INT2) czasu, merge/iter = 57%/43% ⇒ strategia A ≈ maks 1,1×.
+> Szczegóły + anomalia threads=8: `PMA_TIMING_REPORT.md`.
+>
+> **Rozbicie iter + decyzje (2026-07-04):** druga instrumentacja (`pmaiter`,
+> próbkowanie ×64 w `vdbeMergeEngineStep`; bramki ponowione: run_tests 22/22,
+> stress quick 28/28 vs stock 3.53.3) pokazała, że czyste `xCompare` w merge'u
+> to 26% (TEXT) / 28% (INT2) czasu total ⇒ strategia C1 realistycznie ~1,15×.
+> DECYZJE: A odrzucona, C1 odłożona (future research), przyjęta strategia
+> B-dokumentacyjna; wątek akceleracji spillu ZAMKNIĘTY. Szkic pitcha:
+> `UPSTREAM_PITCH.md` (DRAFT). Zastrzeżenie: przy `ULTRA_TIMING=1` liczniki
+> per-krok zaburzają biegi threads>0 — rozbicie czytać tylko dla threads=0.
 
 ## Podsumowanie
 

@@ -2,6 +2,18 @@
 
 Status: **dokument projektowy, bez implementacji** (2026-07-03, gałąź `text-fastpath`, tag `text-fastpath-v0`).
 
+> **ROZSTRZYGNIĘTE 2026-07-04 (pomiar z §5 pkt 1 wykonany, gałąź
+> `c-port-pma-timing`, wyniki w `PMA_TIMING_REPORT.md`):**
+> - Strategia A — **odrzucona**: sort chunków to 14% (TEXT) / 21% (INT2)
+>   czasu, sufit ~1,1×.
+> - Strategia C1 — **odłożona (future research)**: rozbicie fazy iter
+>   pokazało, że czyste `xCompare` to 26–28% total (sufit 1,36×,
+>   realistycznie ~1,15×) — za mało wobec ryzyka.
+> - Strategia B-dokumentacyjna — **przyjęta**: fast path komunikujemy
+>   tylko dla in-memory; na spillu parytet + zalecenie `PRAGMA threads`.
+> - C2/C3 — odrzucone już na etapie projektu.
+> Wątek akceleracji spillu jest tym samym ZAMKNIĘTY.
+
 ## 1. Objaw (zmierzony 2026-07-03)
 
 Benchmark 5 rozkładów TEXT, 10M wierszy, **bez** pragm: ULTRA == STOCK na wszystkich rozkładach
