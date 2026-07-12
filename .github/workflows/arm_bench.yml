@@ -7,6 +7,8 @@ name: ARM64 bench (native, glibc)
 on:
   push:
     branches: [c-port-3533-port]
+    # Repo jest prywatne — push czysto dokumentacyjny nie ma palić minut runnera.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 jobs:
