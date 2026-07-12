@@ -6,6 +6,9 @@ name: macOS bench (Apple Silicon)
 on:
   push:
     branches: [c-port-3533-port]
+    # Repo jest prywatne, a minuty macOS liczą się ×10 — push czysto
+    # dokumentacyjny nie ma palić runnera.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 jobs:
