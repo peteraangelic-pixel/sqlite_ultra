@@ -1,0 +1,337 @@
+name: "SQLite Ultra — cross-platform benchmark"
+
+on:
+  push:
+    branches:
+      - c-port-release
+      - "arena/019f56b7-sqlite-ultra"
+  workflow_dispatch:
+
+# KLUCZOWA UWAGA:
+# Stock = Sqlite-Claude-Code/sqlite3.c BEZ -DULTRA_INT1_GATHER
+# Ultra = Sqlite-Claude-Code/sqlite3.c Z  -DULTRA_INT1_GATHER
+# shell.c pobierany z sqlite.org podczas CI (usunięty z repo po cleanup)
+
+jobs:
+
+  bench-macos-arm64:
+    name: "macOS Apple Silicon (ARM64 / Apple libc)"
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Platform info"
+        run: |
+          sw_vers
+          echo "Arch: $(uname -m)"
+          cc --version | head -1
+          echo "Cores: $(sysctl -n hw.logicalcpu)"
+          echo "RAM: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+
+      - name: "Install coreutils"
+        run: |
+          brew untap aws/tap 2>/dev/null || true
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: "Download shell.c"
+        run: |
+          curl -fsSL "https://sqlite.org/2026/sqlite-amalgamation-3530300.zip" -o /tmp/sq.zip \
+            && unzip -p /tmp/sq.zip "*/shell.c" > shell.c \
+            || { echo "mirror fallback"; curl -fsSL "https://www.sqlite.org/src/tarball/sqlite.tar.gz?r=version-3.53.3" -o /tmp/sq.tgz && tar xzf /tmp/sq.tgz --wildcards "*/shell.c" --strip-components=1 2>/dev/null || true; }
+          ls -lh shell.c && wc -l shell.c
+
+      - name: "Build stock"
+        run: |
+          cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 -DSQLITE_TEMP_STORE=2 \
+             Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_stock -lpthread -lm
+          echo "stock: $(./sqlite3_stock :memory: 'SELECT sqlite_version();')"
+
+      - name: "Build ultra"
+        run: |
+          cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 -DSQLITE_TEMP_STORE=2 \
+             -DULTRA_INT1_GATHER \
+             Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_ultra -lpthread -lm
+          echo "ultra: $(./sqlite3_ultra :memory: 'SELECT sqlite_version();')"
+          printf 'CREATE TABLE t(a INTEGER);\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000) INSERT INTO t SELECT x FROM c;\nSELECT count(*) FROM (SELECT * FROM t ORDER BY a);\n' \
+            | ULTRA_TIMING=1 ./sqlite3_ultra 2>&1 | grep "ultraC" && echo "fast-path OK"
+
+      - name: "Build 5M database"
+        run: |
+          ./sqlite3_stock bench.db <<'SQL'
+          PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-2000000;
+          CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, name TEXT);
+          WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000000)
+          INSERT INTO t SELECT x,
+            (x*2654435761)%1000000000, (x*48271)%99991,
+            printf('%08x-%012d-payloadpayload',(x*2654435761)&268435455,(x*40503)%999999937)
+          FROM c;
+          SQL
+          du -h bench.db
+
+      - name: "Benchmark (3 runs)"
+        run: |
+          CORES=$(sysctl -n hw.logicalcpu)
+          BIG="PRAGMA cache_size=-2000000; PRAGMA temp_store=MEMORY;"
+          echo "=== macOS Apple Silicon / 5M rows / 3 runs ==="
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY a,b);" \
+                               || Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY name);"
+            for EL in "stock:./sqlite3_stock" "ultra:./sqlite3_ultra"; do
+              EXE="${EL#*:}"; LBL="${EL%%:*}"
+              TIMES=()
+              for i in 1 2 3; do
+                T0=$(date +%s%N)
+                "$EXE" bench.db <<<"${BIG}PRAGMA threads=${CORES};${Q}" >/dev/null 2>/dev/null
+                TIMES+=( "$(awk -v a=$T0 -v b=$(date +%s%N) 'BEGIN{printf "%.2f",(b-a)/1e9}')" )
+              done
+              MED=$(printf '%s\n' "${TIMES[@]}" | sort -n | awk 'NR==2{print}')
+              echo "  $QL $LBL: ${MED}s [${TIMES[*]}]"
+            done
+          done
+
+      - name: "md5 parity"
+        run: |
+          BIG="PRAGMA cache_size=-2000000; PRAGMA temp_store=MEMORY;"
+          CORES=$(sysctl -n hw.logicalcpu)
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
+                               || Q="SELECT id,a,b,name FROM t ORDER BY name;"
+            MS=$(./sqlite3_stock bench.db <<<"${BIG}.mode list
+          ${Q}" | md5 | awk '{print $4}')
+            MU=$(./sqlite3_ultra bench.db <<<"${BIG}.output /dev/null
+          PRAGMA threads=${CORES};.output stdout
+          .mode list
+          ${Q}" | md5 | awk '{print $4}')
+            [ "$MS" = "$MU" ] && echo "OK $QL ($MS)" || { echo "FAIL $QL"; exit 1; }
+          done
+
+  bench-linux-arm64:
+    name: "Linux ARM64 / glibc (QEMU — Android/RPi)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Install cross-compiler + QEMU"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static
+          aarch64-linux-gnu-gcc --version | head -1
+
+      - name: "Download shell.c"
+        run: |
+          curl -fsSL "https://sqlite.org/2026/sqlite-amalgamation-3530300.zip" -o /tmp/sq.zip \
+            && unzip -p /tmp/sq.zip "*/shell.c" > shell.c \
+            || curl -fsSL "https://www.sqlite.org/src/raw/shell.c?name=shell.c" -o shell.c
+          wc -l shell.c
+
+      - name: "Build stock + ultra ARM64"
+        run: |
+          aarch64-linux-gnu-gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
+            -DSQLITE_TEMP_STORE=2 \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_stock_arm64 -lpthread -lm -ldl
+          aarch64-linux-gnu-gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
+            -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_ultra_arm64 -lpthread -lm -ldl
+          qemu-aarch64-static ./sqlite3_stock_arm64 :memory: 'SELECT sqlite_version();'
+          printf 'CREATE TABLE t(a INTEGER);\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000) INSERT INTO t SELECT x FROM c;\nSELECT count(*) FROM (SELECT * FROM t ORDER BY a);\n' \
+            | ULTRA_TIMING=1 qemu-aarch64-static ./sqlite3_ultra_arm64 2>&1 | grep "ultraC" \
+            && echo "fast-path ARM64 OK"
+
+      - name: "Build 1M database (QEMU is slow)"
+        run: |
+          qemu-aarch64-static ./sqlite3_stock_arm64 bench_arm64.db <<'SQL'
+          PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+          CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, name TEXT);
+          WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<1000000)
+          INSERT INTO t SELECT x,
+            (x*2654435761)%1000000000, (x*48271)%99991,
+            printf('%08x-%012d-payload',(x*2654435761)&268435455,(x*40503)%999999937)
+          FROM c;
+          SQL
+          du -h bench_arm64.db
+
+      - name: "Benchmark + md5 ARM64"
+        run: |
+          BIG="PRAGMA cache_size=-500000; PRAGMA temp_store=MEMORY;"
+          echo "=== Linux ARM64 (QEMU) / 1M rows ==="
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY a,b);" \
+                               || Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY name);"
+            for EL in "stock:./sqlite3_stock_arm64" "ultra:./sqlite3_ultra_arm64"; do
+              EXE="${EL#*:}"; LBL="${EL%%:*}"
+              T0=$SECONDS
+              qemu-aarch64-static "$EXE" bench_arm64.db <<<"${BIG}${Q}" >/dev/null 2>/dev/null
+              echo "  $QL $LBL: $(( SECONDS - T0 ))s"
+            done
+          done
+          # md5
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
+                               || Q="SELECT id,a,b,name FROM t ORDER BY name;"
+            MS=$(qemu-aarch64-static ./sqlite3_stock_arm64 bench_arm64.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            MU=$(qemu-aarch64-static ./sqlite3_ultra_arm64 bench_arm64.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            [ "$MS" = "$MU" ] && echo "md5 OK $QL" || { echo "md5 FAIL $QL"; exit 1; }
+          done
+
+  bench-alpine-musl:
+    name: "Alpine Linux / musl libc (IoT / router)"
+    runs-on: ubuntu-latest
+    container: alpine:3.21
+    steps:
+      - name: "Install deps"
+        run: apk add --no-cache git build-base bash coreutils curl unzip
+
+      - uses: actions/checkout@v4
+
+      - name: "Platform info"
+        run: |
+          ls /lib/ld-musl-*.so.1
+          gcc --version | head -1
+
+      - name: "Download shell.c"
+        run: |
+          curl -fsSL "https://sqlite.org/2026/sqlite-amalgamation-3530300.zip" -o /tmp/sq.zip \
+            && unzip -p /tmp/sq.zip "*/shell.c" > shell.c \
+            || curl -fsSL "https://www.sqlite.org/src/raw/shell.c?name=shell.c" -o shell.c
+          wc -l shell.c
+
+      - name: "Build stock + ultra (musl)"
+        run: |
+          gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 -DSQLITE_TEMP_STORE=2 \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_stock_musl -lpthread -lm
+          gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 -DSQLITE_TEMP_STORE=2 \
+            -DULTRA_INT1_GATHER \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_ultra_musl -lpthread -lm
+          echo "stock musl: $(./sqlite3_stock_musl :memory: 'SELECT sqlite_version();')"
+          printf 'CREATE TABLE t(a INTEGER);\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000) INSERT INTO t SELECT x FROM c;\nSELECT count(*) FROM (SELECT * FROM t ORDER BY a);\n' \
+            | ULTRA_TIMING=1 ./sqlite3_ultra_musl 2>&1 | grep "ultraC" && echo "fast-path musl OK"
+
+      - name: "Build 5M database"
+        run: |
+          ./sqlite3_stock_musl bench_musl.db <<'SQL'
+          PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-1000000;
+          CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, name TEXT);
+          WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000000)
+          INSERT INTO t SELECT x,
+            (x*2654435761)%1000000000, (x*48271)%99991,
+            printf('%08x-%012d-payload',(x*2654435761)&268435455,(x*40503)%999999937)
+          FROM c;
+          SQL
+          du -h bench_musl.db
+
+      - name: "Benchmark + md5 musl (3 runs)"
+        run: |
+          BIG="PRAGMA cache_size=-2000000; PRAGMA temp_store=MEMORY;"
+          echo "=== Alpine / musl libc / 5M rows / 3 runs ==="
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY a,b);" \
+                               || Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY name);"
+            for EL in "stock:./sqlite3_stock_musl" "ultra:./sqlite3_ultra_musl"; do
+              EXE="${EL#*:}"; LBL="${EL%%:*}"
+              TIMES=()
+              for i in 1 2 3; do
+                T0=$(date +%s%N)
+                "$EXE" bench_musl.db <<<"${BIG}${Q}" >/dev/null 2>/dev/null
+                TIMES+=( "$(awk -v a=$T0 -v b=$(date +%s%N) 'BEGIN{printf "%.2f",(b-a)/1e9}')" )
+              done
+              MED=$(printf '%s\n' "${TIMES[@]}" | sort -n | awk 'NR==2{print}')
+              echo "  $QL $LBL: ${MED}s [${TIMES[*]}]"
+            done
+          done
+          # md5
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
+                               || Q="SELECT id,a,b,name FROM t ORDER BY name;"
+            MS=$(./sqlite3_stock_musl bench_musl.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            MU=$(./sqlite3_ultra_musl bench_musl.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            [ "$MS" = "$MU" ] && echo "md5 OK $QL" || { echo "md5 FAIL $QL"; exit 1; }
+          done
+
+  bench-windows-msys2:
+    name: "Windows / MSYS2-MinGW64 (msvcrt)"
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            bash coreutils curl unzip
+
+      - name: "Platform info"
+        run: gcc --version | head -1
+
+      - name: "Download shell.c"
+        run: |
+          curl -fsSL "https://sqlite.org/2026/sqlite-amalgamation-3530300.zip" -o /tmp/sq.zip \
+            && unzip -p /tmp/sq.zip "*/shell.c" > shell.c \
+            || curl -fsSL "https://www.sqlite.org/src/raw/shell.c?name=shell.c" -o shell.c
+          echo "shell.c: $(wc -l < shell.c) lines"
+
+      - name: "Build stock + ultra (Windows)"
+        run: |
+          gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 -DSQLITE_TEMP_STORE=2 \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_stock.exe \
+            -lpthread -lws2_32 -ladvapi32 -lbcrypt
+          gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 -DSQLITE_TEMP_STORE=2 \
+            -DULTRA_INT1_GATHER \
+            Sqlite-Claude-Code/sqlite3.c shell.c -o sqlite3_ultra.exe \
+            -lpthread -lws2_32 -ladvapi32 -lbcrypt
+          ./sqlite3_stock.exe :memory: 'SELECT sqlite_version();'
+          printf 'CREATE TABLE t(a INTEGER);\nWITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000) INSERT INTO t SELECT x FROM c;\nSELECT count(*) FROM (SELECT * FROM t ORDER BY a);\n' \
+            | ULTRA_TIMING=1 ./sqlite3_ultra.exe 2>&1 | grep "ultraC" && echo "fast-path Windows OK"
+
+      - name: "Build 5M database"
+        run: |
+          ./sqlite3_stock.exe bench.db <<'SQL'
+          PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-1000000;
+          CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, name TEXT);
+          WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<5000000)
+          INSERT INTO t SELECT x,
+            (x*2654435761)%1000000000, (x*48271)%99991,
+            printf('%08x-%012d-payload',(x*2654435761)&268435455,(x*40503)%999999937)
+          FROM c;
+          SQL
+          du -h bench.db
+
+      - name: "Benchmark + md5 Windows (3 runs)"
+        run: |
+          BIG="PRAGMA cache_size=-2000000; PRAGMA temp_store=MEMORY;"
+          echo "=== Windows / MSYS2-MinGW64 / 5M rows / 3 runs ==="
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY a,b);" \
+                               || Q="SELECT count(*) FROM (SELECT id,a,b,name FROM t ORDER BY name);"
+            for EL in "stock:./sqlite3_stock.exe" "ultra:./sqlite3_ultra.exe"; do
+              EXE="${EL#*:}"; LBL="${EL%%:*}"
+              TIMES=()
+              for i in 1 2 3; do
+                T0=$(date +%s%N)
+                "$EXE" bench.db <<<"${BIG}${Q}" >/dev/null 2>/dev/null
+                TIMES+=( "$(awk -v a=$T0 -v b=$(date +%s%N) 'BEGIN{printf "%.2f",(b-a)/1e9}')" )
+              done
+              MED=$(printf '%s\n' "${TIMES[@]}" | sort -n | awk 'NR==2{print}')
+              echo "  $QL $LBL: ${MED}s [${TIMES[*]}]"
+            done
+          done
+          # md5
+          for QL in INT2 TEXT; do
+            [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
+                               || Q="SELECT id,a,b,name FROM t ORDER BY name;"
+            MS=$(./sqlite3_stock.exe bench.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            MU=$(./sqlite3_ultra.exe bench.db <<<"${BIG}.mode list
+          ${Q}" | md5sum | cut -d' ' -f1)
+            [ "$MS" = "$MU" ] && echo "md5 OK $QL ($MS)" || { echo "md5 FAIL $QL"; exit 1; }
+          done
