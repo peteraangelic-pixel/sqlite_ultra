@@ -144,9 +144,13 @@ $BIG
 $full;
 EOF
   )
+  # .output /dev/null: PRAGMA threads=N wypisuje wartość — bez tego md5 ultra
+  # ma dodatkowy wiersz "8" i parity fałszywie failuje.
   m_u=$( "$ULTRA_EXE" "$DB" <<EOF | md5sum | cut -d' ' -f1
 $BIG
+.output /dev/null
 PRAGMA threads=$THREADS;
+.output stdout
 .mode list
 $full;
 EOF
