@@ -160,6 +160,20 @@ small last-level cache, where stock spill kept a ~9% edge. Details in
 - Tie handling: TEXT path is byte-stable (stable sort); INTEGER paths
   validated byte-identical against stock on tie-heavy 2M-row torture
   data.
+- `fuzzcheck` (native 3.53.3 harness, fuzzdata1–8: 46,391 tests plus
+  9,703 query invariants) run in four configurations on Linux/glibc —
+  stock baseline, patched with the default guard, and patched with the
+  guard force-lowered to 2 records (serial and threaded) so the fuzzer's
+  small sorts actually exercise the fast path (7,492 engagements
+  measured): 0 errors in all four.
+- Official `threadtest3`: 0 errors out of 15 tests, on both the default
+  and the force-lowered build.
+- Sanitizers on a dedicated concurrent-sorter test (independent
+  connections running simultaneous ORDER BY with checksum verification,
+  rotating `PRAGMA threads` 1–4): ThreadSanitizer 0 data races in the
+  patched code, default and force-parallel runs; AddressSanitizer +
+  UBSan 0 findings (8 threads × 30k rows × 20 iterations). Details in
+  `FUZZ_THREADTEST_REPORT.md`.
 
 ## Patch shape
 
