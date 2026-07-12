@@ -70,27 +70,42 @@ multi-key TEXT all fall back to stock.
 | 3-key INTEGER | — | 2.41 s | 2.24 s |
 | any key shape, PMA spill (default cache) | baseline | parity | parity |
 
-### Linux sanity check (added 2026-07-12)
+### Cross-platform validation (added 2026-07-12)
 
-The table above is from Windows/MSYS2. We re-ran the same benchmark natively
-on Linux (WSL2 Ubuntu 24.04, gcc 13.3/glibc, same machine, same flags, same
-deterministic 10M-row dataset; medians of 5; details in
-`LINUX_BENCH_REPORT.md`):
+The table above is from Windows/MSYS2. We re-ran the same benchmark (same
+deterministic 10M-row dataset, same flags, both binaries built by the same
+compiler per platform) across three libcs and three CPU architectures —
+native execution everywhere, no emulation. Speedups below are patched-serial
+vs stock; full methodology and absolute times in `LINUX_BENCH_REPORT.md` and
+`MULTIPLATFORM_BENCH_REPORT.md`:
 
-| workload (in-memory) | stock | patched, serial | patched, `threads=8` |
-|---|---|---|---|
-| 2-key INTEGER | 7.97 s | 3.83 s (2.1×) | 3.75 s |
-| 3-key INTEGER | 8.18 s | 3.92 s (2.1×) | 3.84 s |
-| 1-key TEXT (BINARY) | 9.25 s | 4.26 s (2.2×) | 4.14 s |
+| workload | glibc x86-64 | musl x86-64 | bionic x86-64 | **ARM64 Neoverse-N2** | Apple Silicon |
+|---|---|---|---|---|---|
+| 2-key INTEGER | 2.1× | 2.0× | 1.9× | **3.6×** | 2.7× |
+| 3-key INTEGER | 2.1× | 2.0× | 1.7× | **3.5×** | 2.5× |
+| 1-key TEXT (BINARY) | 2.2× | 2.0× | 1.9× | **3.4×** | 2.2× |
 
-Findings: the speedup holds on Linux at 2.1–2.2×, output remains
-byte-identical to stock (md5 over full result sets, serial and threaded),
-and the spill-vs-in-memory anomaly reproduces (stock TEXT: 8.09 s spilling
-vs 9.62 s fully in memory). On glibc the win comes almost entirely from the
-serial predecode + gather steps: glibc's sort is fast enough that the
-parallel sort adds only ~2% there, whereas on Windows/msvcrt it is worth
-another ~2× on TEXT. In other words, the cache-locality core of the patch
-carries the result on Linux even in a purely serial build.
+Output is byte-identical to stock (md5 over full result sets, serial and
+threaded) in all five environments — 15/15 comparisons.
+
+Two findings worth highlighting:
+
+- **The gain tracks the memory system, not the C library.** Three libcs on
+  the same x86-64 machine bracket a narrow 1.7–2.2×, while native ARM64
+  reaches 3.4–3.6× — consistent with the cache-locality diagnosis above.
+- **The spill-vs-in-memory anomaly is largest on ARM64**: stock TEXT sorts
+  in 6.86 s when spilling to disk vs 13.16 s fully in memory (1.9×). On the
+  architecture where SQLite is most widely deployed, the pathology this
+  patch addresses is at its worst. (On Apple Silicon the anomaly is absent —
+  in-memory is already faster there; glibc/musl/bionic sit in between at
+  1.1–1.2×.)
+
+On glibc/musl/bionic/ARM the win comes almost entirely from the serial
+predecode + gather steps (their sorts are fast enough that the parallel sort
+adds only ~2%); parallelism matters mainly on Windows/msvcrt, where it is
+worth another ~2× on TEXT. Cloud-runner caveat: ARM64 and Apple numbers are
+from shared GitHub Actions runners (2 and 3 vCPUs); ratios were stable
+across sessions on ARM, noisier on macOS (2.2–2.9× across two sessions).
 
 Honest scope statement: the fast path only engages for in-memory sorts.
 With the default cache size, 10M-row sorts spill to PMA and the patch
