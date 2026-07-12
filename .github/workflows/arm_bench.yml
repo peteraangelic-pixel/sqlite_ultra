@@ -27,7 +27,10 @@ jobs:
 
       - name: Run benchmark
         run: |
-          ./bench_linux.sh --runs 3 --out ./_bench_arm | tee bench_arm.log
+          set -o pipefail
+          # threads dopasowane do maszyny — runner ma 2 vCPU, threads=8 byłoby
+          # oversubscription, nie pomiarem
+          bash ./bench_linux.sh --runs 3 --threads "$(nproc)" --out ./_bench_arm | tee bench_arm.log
 
       - name: Job summary
         run: |

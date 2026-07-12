@@ -28,7 +28,8 @@ jobs:
 
       - name: Run benchmark
         run: |
-          ./bench_linux.sh --runs 3 --out ./_bench_macos | tee bench_macos.log
+          set -o pipefail
+          bash ./bench_linux.sh --runs 3 --threads "$(sysctl -n hw.ncpu)" --out ./_bench_macos | tee bench_macos.log
 
       - name: Job summary
         run: |
