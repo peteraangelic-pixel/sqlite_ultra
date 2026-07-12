@@ -57,4 +57,7 @@ Sqlite-Claude-Code/*.csv
 Sqlite-Claude-Code/*.out
 Sqlite-Claude-Code/*.err
 Sqlite-Claude-Code/*.exe
-Sqlite-Claude-Code/*.a
+Sqlite-Claude-Code/*.a_bench_local/
+Sqlite-Claude-Code/_bench_local/
+_bench_local/
+_bench_*/

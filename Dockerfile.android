@@ -1,0 +1,110 @@
+# Dockerfile.android — SQLite Ultra cross-kompilacja i benchmark symulujący Android/bionic
+#
+# ⚠️  WAŻNA UWAGA: nie można legalnie ani technicznie uruchomić bionic libc
+# w x86 Dockerze — to biblioteka skompilowana wyłącznie dla systemu Android.
+# Ten plik oferuje DWIE ścieżki:
+#
+#   Ścieżka A (domyślna): cross-kompilacja aarch64-linux-gnu + emulacja QEMU
+#     → pliki binarne dla ARM64, uruchamiane przez qemu-aarch64-static
+#     → używa glibc aarch64, nie bionic, ale architektura ARM64 jest właściwa
+#     → wystarczy do weryfikacji koreności i ogólnego kierunku wydajności
+#
+#   Ścieżka B (produkcyjna — wymaga Android NDK na hoście):
+#     → patrz komentarz BUILD_WITH_NDK na dole tego pliku
+#     → dostarcza rzeczywisty bionic i środowisko Android
+#
+# Użycie (Ścieżka A):
+#   docker build -f Dockerfile.android -t sqlite-ultra-android .
+#   docker run --rm sqlite-ultra-android
+#
+# Wymagania hosta dla Ścieżki A:
+#   - Docker z obsługą qemu (sudo apt install qemu-user-static binfmt-support)
+#   - lub: docker run --platform linux/arm64 ... na hoście z ARM64
+
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Cross-kompilacja: gcc-aarch64 + qemu do uruchomienia ARM64 binarek na x86
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc-aarch64-linux-gnu \
+        libc6-dev-arm64-cross \
+        qemu-user-static \
+        bash \
+        coreutils \
+        file \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ─── źródła ────────────────────────────────────────────────────────────────
+COPY sqlite3.c                      ./sqlite3_stock.c
+COPY Sqlite-Claude-Code/sqlite3.c   ./sqlite3_ultra.c
+COPY Sqlite-Claude-Code/shell.c     ./shell.c
+COPY Sqlite-Claude-Code/bench_linux.sh ./bench_linux.sh
+
+# ─── kompilacja ARM64 ──────────────────────────────────────────────────────
+# Flagi identyczne z glibc/x86 — porównanie fair na poziomie architektury.
+RUN echo "=== cross-compile ARM64 ===" && \
+    aarch64-linux-gnu-gcc -O3 \
+        -DSQLITE_THREADSAFE=1 \
+        -DSQLITE_MAX_WORKER_THREADS=8 \
+        -DSQLITE_TEMP_STORE=2 \
+        sqlite3_stock.c shell.c \
+        -o sqlite3_stock_arm64 \
+        -lpthread -lm -ldl && \
+    aarch64-linux-gnu-gcc -O3 \
+        -DSQLITE_THREADSAFE=1 \
+        -DSQLITE_MAX_WORKER_THREADS=8 \
+        -DSQLITE_TEMP_STORE=2 \
+        -DULTRA_INT1_GATHER \
+        sqlite3_ultra.c shell.c \
+        -o sqlite3_ultra_arm64 \
+        -lpthread -lm -ldl && \
+    file sqlite3_stock_arm64 sqlite3_ultra_arm64 && \
+    echo "stock ARM64: $(qemu-aarch64-static sqlite3_stock_arm64 :memory: 'SELECT sqlite_version();')" && \
+    echo "ultra ARM64: $(qemu-aarch64-static sqlite3_ultra_arm64 :memory: 'SELECT sqlite_version();')"
+
+RUN chmod +x bench_linux.sh
+
+# Tworzymy wrappery przez qemu (bench_linux.sh woła bezpośrednio binarkę)
+RUN printf '#!/bin/bash\nqemu-aarch64-static /app/sqlite3_stock_arm64 "$@"\n' > sqlite3_stock && \
+    printf '#!/bin/bash\nqemu-aarch64-static /app/sqlite3_ultra_arm64 "$@"\n' > sqlite3_ultra && \
+    chmod +x sqlite3_stock sqlite3_ultra
+
+CMD ["bash", "-c", " \
+    echo ''; \
+    echo '╔═════════════════════════════════════════════════════════════════╗'; \
+    echo '║  SQLite Ultra — Android-like ARM64 (cross-compile + qemu)       ║'; \
+    echo '║  aarch64-linux-gnu-gcc -O3, 10M wierszy, mediany z 3 biegów     ║'; \
+    echo '╚═════════════════════════════════════════════════════════════════╝'; \
+    echo '  UWAGA: używa glibc aarch64, nie bionic. Bionic wymaga Android NDK.'; \
+    echo '         Wyniki oddają wpływ architektury ARM64, nie biblioteki C.'; \
+    echo ''; \
+    bash bench_linux.sh \
+        --runs 3 \
+        --stock-src ./sqlite3_stock.c \
+        --ultra-src ./sqlite3_ultra.c \
+        --out /tmp/bench_arm64"]
+
+# ─── ŚCIEŻKA B: Android NDK (poza Dockerem, na hoście) ───────────────────
+# Jeśli masz zainstalowany Android NDK (np. przez Android Studio lub:
+#   wget https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+#   unzip android-ndk-r27c-linux.zip
+# )
+# Kompilacja z prawdziwym bionic:
+#
+#   NDK=$HOME/android-ndk-r27c
+#   CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+#   $CC -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 \
+#       -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER \
+#       Sqlite-Claude-Code/sqlite3.c Sqlite-Claude-Code/shell.c \
+#       -o sqlite3_ultra_android -lm
+#
+# Uruchomienie na urządzeniu/emulatorze:
+#   adb push sqlite3_ultra_android /data/local/tmp/
+#   adb push Sqlite-Claude-Code/bench_linux.sh /data/local/tmp/
+#   adb shell "cd /data/local/tmp && chmod +x sqlite3_ultra_android && \
+#              bash bench_linux.sh --runs 3 --out /data/local/tmp/bench"
+#
+# bionic nie ma -ldl (wbudowane w libc.so) — usuń -ldl z LIBS lub ignoruj warning.

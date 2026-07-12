@@ -1,0 +1,74 @@
+# Dockerfile.alpine — SQLite Ultra benchmark na musl libc (Alpine Linux)
+# Symuluje środowisko IoT, routerów, systemów wbudowanych.
+#
+# Użycie (z katalogu głównego repo):
+#   docker build -f Dockerfile.alpine -t sqlite-ultra-alpine .
+#   docker run --rm sqlite-ultra-alpine
+#
+# Kompiluje dwie binarki:
+#   sqlite3_stock  — czysty SQLite 3.53.3 (root sqlite3.c, bez patcha)
+#   sqlite3_ultra  — SQLite 3.53.3 + patch Ultra (Sqlite-Claude-Code/sqlite3.c)
+# Uruchamia bench_linux.sh i wypisuje wyniki + md5 parity na stdout.
+
+FROM alpine:3.21
+
+# musl libc jest domyślna w Alpine Linux — nie trzeba jej instalować.
+# build-base = gcc + binutils + make + libc-dev.
+# coreutils potrzebne dla `date +%s.%N` (busybox date nie obsługuje flagi %N).
+RUN apk update && apk add --no-cache \
+        build-base \
+        bash \
+        coreutils
+
+WORKDIR /app
+
+# ─── źródła ────────────────────────────────────────────────────────────────
+# stock 3.53.3 — root sqlite3.c (zero patcha Ultra)
+COPY sqlite3.c                      ./sqlite3_stock.c
+# ultra — amalgamacja z patchem
+COPY Sqlite-Claude-Code/sqlite3.c   ./sqlite3_ultra.c
+# powłoka CLI (identyczna dla obu)
+COPY Sqlite-Claude-Code/shell.c     ./shell.c
+# skrypt benchmarkowy
+COPY Sqlite-Claude-Code/bench_linux.sh ./bench_linux.sh
+
+# ─── diagnostyka libc ──────────────────────────────────────────────────────
+RUN echo "=== musl libc build ===" && \
+    ls /lib/ld-musl-*.so.1 2>/dev/null || echo "(ld-musl not found in /lib)"
+
+# ─── kompilacja ────────────────────────────────────────────────────────────
+# musl nie potrzebuje -ldl (dl już w libc); -lpthread jest dostępny.
+# -DULTRA_INT1_GATHER włącza gather-compaction w kodzie ultra.
+RUN \
+    echo "=== [1/2] build stock ===" && \
+    gcc -O3 \
+        -DSQLITE_THREADSAFE=1 \
+        -DSQLITE_MAX_WORKER_THREADS=8 \
+        -DSQLITE_TEMP_STORE=2 \
+        sqlite3_stock.c shell.c -o sqlite3_stock \
+        -lpthread -lm && \
+    echo "=== [2/2] build ultra ===" && \
+    gcc -O3 \
+        -DSQLITE_THREADSAFE=1 \
+        -DSQLITE_MAX_WORKER_THREADS=8 \
+        -DSQLITE_TEMP_STORE=2 \
+        -DULTRA_INT1_GATHER \
+        sqlite3_ultra.c shell.c -o sqlite3_ultra \
+        -lpthread -lm && \
+    echo "stock: $(./sqlite3_stock :memory: 'SELECT sqlite_version();')" && \
+    echo "ultra: $(./sqlite3_ultra :memory: 'SELECT sqlite_version();')"
+
+RUN chmod +x bench_linux.sh
+
+CMD ["bash", "-c", " \
+    echo ''; \
+    echo '╔═════════════════════════════════════════════════════════════════╗'; \
+    echo '║  SQLite Ultra — Alpine Linux / musl libc                        ║'; \
+    echo '║  10M wierszy, mediany z 3 biegów, in-memory (big cache)         ║'; \
+    echo '╚═════════════════════════════════════════════════════════════════╝'; \
+    echo ''; \
+    bash bench_linux.sh \
+        --runs 3 \
+        --stock-src ./sqlite3_stock.c \
+        --ultra-src ./sqlite3_ultra.c \
+        --out /tmp/bench_musl"]
