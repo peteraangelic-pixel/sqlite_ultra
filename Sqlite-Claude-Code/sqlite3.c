@@ -107966,9 +107966,10 @@ static double ultra_wall(void){
   return (double)ts.tv_sec + (double)ts.tv_nsec*1e-9;
 }
 static int ultra_timing_on(void){
-  static int v = -1;
-  if( v<0 ){ v = getenv("ULTRA_TIMING")!=0; }
-  return v;
+  /* Read ENV fresh each call (called once per sort, not per element).
+  ** Avoids shared mutable state / data race between concurrent connections.
+  ** Dev/instrumentation knob — removed before upstream submission. */
+  return getenv("ULTRA_TIMING")!=0;
 }
 
 /* C Edition, phase 2 (narrow experiment): single-key INTEGER fast path.
@@ -108434,20 +108435,31 @@ static void ultraParRunJobs(void *(*xWorker)(void*), void *aJobBase,
 ** Returns 1 (fully serial) unless a thread budget exists and the array is
 ** big enough that the fixed thread cost is noise. */
 static int ultraParThreadCount(VdbeSorter *pSorter, size_t nElem){
-  static int envT = -2;   /* -2 unread; -1 unset; >0 override */
-  static i64 envMin = -2; /* dev knob: parallel threshold override */
-  int T;
-  if( envT==-2 ){
+  /* Dev/benchmark knobs: ULTRA_SORT_THREADS=N overrides PRAGMA threads;
+  ** ULTRA_SORT_MIN=N lowers the parallel threshold.  Read fresh on every
+  ** call (once per sort, not per element) so there is no shared mutable
+  ** state and no data race between concurrent connections.  Both variables
+  ** are intentional dev/validation knobs and will be removed before any
+  ** upstream submission. */
+  int T = pSorter->nTask;            /* (A) PRAGMA threads, via init */
+#ifndef SQLITE_ULTRA_NO_ENV_KNOBS
+  {
     const char *z = getenv("ULTRA_SORT_THREADS");
-    envT = (z && z[0]) ? atoi(z) : -1;
-    z = getenv("ULTRA_SORT_MIN");
-    envMin = (z && z[0]) ? atoi(z) : -1;
+    if( z && z[0] && atoi(z)>0 ) T = atoi(z);  /* (B) dev override */
   }
-  T = pSorter->nTask;                /* (A) PRAGMA threads, via init */
-  if( envT>0 ) T = envT;             /* (B) dev/benchmark override */
+  {
+    const char *zMin = getenv("ULTRA_SORT_MIN");
+    size_t minElem = (zMin && zMin[0]) ? (size_t)atoll(zMin) : 500000;
+    if( T>16 ) T = 16;
+    if( T<2 || nElem<minElem ) return 1;
+    size_t chunk = (zMin && zMin[0]) ? 1024 : 32768;
+    while( T>1 && nElem/(size_t)T < chunk ) T--;
+  }
+#else
   if( T>16 ) T = 16;
-  if( T<2 || nElem<(envMin>0 ? (size_t)envMin : 500000) ) return 1;
-  while( T>1 && nElem/(size_t)T < (envMin>0 ? 1024 : 32768) ) T--;
+  if( T<2 || nElem<500000 ) return 1;
+  while( T>1 && nElem/(size_t)T < 32768 ) T--;
+#endif
   return T;
 }
 
