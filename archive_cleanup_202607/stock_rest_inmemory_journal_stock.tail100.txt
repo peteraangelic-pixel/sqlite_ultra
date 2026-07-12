@@ -1,0 +1,100 @@
+inmemory_journal.zeroblob-9.5... Ok
+inmemory_journal.zeroblob-9.6... Ok
+inmemory_journal.zeroblob-9.7... Ok
+inmemory_journal.zeroblob-9.8... Ok
+inmemory_journal.zeroblob-10.1... Ok
+inmemory_journal.zeroblob-11.0... Ok
+inmemory_journal.zeroblob-11.1... Ok
+inmemory_journal.zeroblob-11.2... Ok
+inmemory_journal.zeroblob-11.3... Ok
+inmemory_journal.zeroblob-11.4... Ok
+inmemory_journal.zeroblob-12.1... Ok
+inmemory_journal.zeroblob-12.2... Ok
+inmemory_journal.zeroblob-12.3... Ok
+inmemory_journal.zeroblob-12.4... Ok
+inmemory_journal.zeroblob-12.5... Ok
+inmemory_journal.zeroblob-13.100... Ok
+inmemory_journal.zeroblob.test-closeallfiles... Ok
+inmemory_journal.zeroblob.test-sharedcachesetting... Ok
+Time: zeroblob.test 23 ms
+Memory used:          now         16  max     105560  max-size  100000016
+Allocation count:     now          1  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+inmemory_journal.zeroblobfault-1-cantopen-persistent.1... Ok
+inmemory_journal.zeroblobfault-1-cantopen-transient.1... Ok
+inmemory_journal.zeroblobfault-1-full.1... Ok
+inmemory_journal.zeroblobfault-1-ioerr-persistent.1... Ok
+inmemory_journal.zeroblobfault-1-ioerr-transient.1... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.1... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.2... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.3... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.4... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.5... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.6... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.7... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.8... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.9... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.10... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.11... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.12... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.13... Ok
+inmemory_journal.zeroblobfault-1-oom-persistent.14... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.1... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.2... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.3... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.4... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.5... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.6... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.7... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.8... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.9... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.10... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.11... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.12... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.13... Ok
+inmemory_journal.zeroblobfault-1-oom-transient.14... Ok
+inmemory_journal.zeroblobfault-1-shmerr-persistent.1... Ok
+inmemory_journal.zeroblobfault-1-shmerr-transient.1... Ok
+inmemory_journal.zeroblobfault.test-closeallfiles... Ok
+inmemory_journal.zeroblobfault.test-sharedcachesetting... Ok
+Time: zeroblobfault.test 21 ms
+Memory used:          now         16  max     144936  max-size  100000016
+Allocation count:     now          1  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+Skipping zipfile tests, hit load error: no such extension: zipfile
+inmemory_journal.zipfile.test-closeallfiles... Ok
+inmemory_journal.zipfile.test-sharedcachesetting... Ok
+Time: zipfile.test 9 ms
+Memory used:          now         16  max     144936  max-size  100000016
+Allocation count:     now          1  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+Skipping zipfile2 tests, hit load error: no such extension: zipfile
+inmemory_journal.zipfile2.test-closeallfiles... Ok
+inmemory_journal.zipfile2.test-sharedcachesetting... Ok
+Time: zipfile2.test 8 ms
+Memory used:          now         16  max     144936  max-size  100000016
+Allocation count:     now          1  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+Skipping zipfile2 tests, hit load error: no such extension: zipfile
+inmemory_journal.zipfilefault.test-closeallfiles... Ok
+inmemory_journal.zipfilefault.test-sharedcachesetting... Ok
+Time: zipfilefault.test 9 ms
+Memory used:          now         16  max     144936  max-size  100000016
+Allocation count:     now          1  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+SQLite 2025-11-28 17:28:25 281fc0e9afc38674b9b0991943b9e9d1e64c6cbdb133d35f6f5c87ff6af38a88
+1 errors out of 500480 tests on Testy Windows NT 64-bit
+!Failures on these tests: inmemory_journal.vtabH-3.1
+All memory allocations freed - no leaks
+Memory used:          now          0  max     144936  max-size  100000016
+Allocation count:     now          0  max     302316
+Page-cache used:      now          0  max         13  max-size      65808
+Page-cache overflow:  now          0  max   38897408
+Maximum memory usage: 144936 bytes
+Current memory usage: 0 bytes
+Number of malloc()  : -1 calls

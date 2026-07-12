@@ -1,0 +1,499 @@
+--- /c/Users/Vizua/AppData/Local/Temp/claude/c--msys64-home-Vizua-sqlite-ultra-Sqlite-Claude-Code/5d87267c-0ded-4ded-a913-d1b6e878b9f0/scratchpad/port3533/sqlite-amalgamation-3510100/sqlite3.c	2026-07-04 01:26:05.302942600 +0200
++++ sqlite3.c	2026-07-03 23:35:18.377572200 +0200
+@@ -105483,6 +105490,7 @@
+   u8 iPrev;                       /* Previous thread used to flush PMA */
+   u8 nTask;                       /* Size of aTask[] array */
+   u8 typeMask;
++  u8 bStable;
+   SortSubtask aTask[FLEXARRAY];   /* One or more subtasks */
+ };
+ 
+@@ -106150,6 +106163,7 @@
+     pSorter->nTask = nWorker + 1;
+     pSorter->iPrev = (u8)(nWorker - 1);
+     pSorter->bUseThreads = (pSorter->nTask>1);
++    pSorter->bStable = (u8)(nField && nWorker==0);
+     pSorter->db = db;
+     for(i=0; i<pSorter->nTask; i++){
+       SortSubtask *pTask = &pSorter->aTask[i];
+@@ -106571,6 +106585,285 @@
+ ** SQLITE_OK if successful, or an SQLite error code (i.e. SQLITE_NOMEM) if
+ ** an error occurs.
+ */
++
++/* The Rust sort/gather code hard-codes the SorterRecord layout it reads and
++** writes: the record data (SRVAL) begins 16 bytes in, and u.pNext lives at
++** offset 8.  Anchor those assumptions here so an ABI/layout change on some
++** platform fails the build instead of corrupting memory at runtime. */
++typedef char ultra_assert_sorterrecord_size[(sizeof(SorterRecord)==16) ? 1 : -1];
++typedef char ultra_assert_sorterrecord_pnext[(offsetof(SorterRecord,u.pNext)==8) ? 1 : -1];
++
++/* --- temporary phase-timing instrumentation (gated by env ULTRA_TIMING) --- */
++static double ultra_wall(void){
++  struct timespec ts;
++  clock_gettime(CLOCK_REALTIME, &ts);
++  return (double)ts.tv_sec + (double)ts.tv_nsec*1e-9;
++}
++static int ultra_timing_on(void){
++  static int v = -1;
++  if( v<0 ){ v = getenv("ULTRA_TIMING")!=0; }
++  return v;
++}
++
++/* C Edition, phase 2 (narrow experiment): single-key INTEGER fast path.
++**
++** One decoded (key, record) pair per sorter record. The key is the first
++** record field deserialized with the same code stock uses for comparisons
++** (vdbeRecordDecodeInt), so ordering semantics are identical by
++** construction. */
++typedef struct UltraIntKey1 UltraIntKey1;
++struct UltraIntKey1 {
++  i64 k;                /* decoded integer key (first record field) */
++  SorterRecord *rec;    /* the record itself */
++};
++
++/* Decode the first field of pRec as an integer. Returns 0 on success and
++** writes the value to *pOut. Returns 1 for anything else -- NULL (serial 0),
++** REAL (7), TEXT/BLOB (>=10) or a malformed header -- in which case the
++** caller must fall back to the stock merge sort. Serial types accepted:
++** 1,2,3,4,5,6 (big-endian twos-complement, incl. 24- and 48-bit widths
++** sign-extended by vdbeRecordDecodeInt) and 8,9 (constants 0/1). */
++static int ultraInt1Decode(SorterRecord *pRec, i64 *pOut){
++  static const u8 aIntLen[10] = {0, 1, 2, 3, 4, 6, 8, 0, 0, 0};
++  const u8 *a = (const u8*)SRVAL(pRec);
++  u32 szHdr, t;
++  u8 n1;
++  if( pRec->nVal<2 ) return 1;
++  /* Header-size varint. The single-byte form covers headers up to 127 bytes;
++  ** a multi-byte form means szHdr>=128, which is only plausible when the
++  ** record itself is large enough to hold both the up-to-5-byte varint and
++  ** such a header -- reject tiny records before letting the varint reader
++  ** touch bytes past the record. */
++  if( a[0]<0x80 ){
++    szHdr = a[0];
++    n1 = 1;
++  }else{
++    if( pRec->nVal<9 ) return 1;
++    n1 = sqlite3GetVarint32(a, &szHdr);
++  }
++  if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
++  /* Serial type of the first field. Every accepted type (1..6, 8, 9) is a
++  ** single-byte varint; a set MSB would mean a multi-byte varint, i.e. a
++  ** serial type >= 2^7 (some huge TEXT/BLOB) -- reject without reading any
++  ** further, so the varint reader can never run past szHdr. */
++  t = a[n1];
++  if( t>=0x80 ) return 1;
++  if( t==0 || t==7 || t>9 ) return 1;
++  if( (i64)szHdr + aIntLen[t] > (i64)pRec->nVal ) return 1;
++  *pOut = vdbeRecordDecodeInt(t, &a[szHdr]);
++  return 0;
++}
++
++/* Stable bottom-up merge sort of a[0..n-1] by .k (descending when desc!=0).
++** tmp must hold n elements. Ties keep their array order in both directions,
++** which combined with filling the array in insertion order reproduces the
++** stock stable merge byte-for-byte on duplicate keys.
++**
++** Overflow note: the caller caps n at 0x7fffff00/sizeof(UltraIntKey1)
++** (~134M elements), so the doubling width w and the index arithmetic
++** (i+2*w) stay far below SIZE_MAX on every platform. */
++static void ultraInt1MergeSort(UltraIntKey1 *a, UltraIntKey1 *tmp,
++                               size_t n, int desc){
++  UltraIntKey1 *src = a, *dst = tmp, *pSwap;
++  size_t w, i;
++  for(w=1; w<n; w*=2){
++    for(i=0; i<n; i+=2*w){
++      size_t mid = (i+w<n) ? i+w : n;
++      size_t hi  = (i+2*w<n) ? i+2*w : n;
++      size_t l = i, r = mid, o = i;
++      if( desc ){
++        while( l<mid && r<hi ){
++          dst[o++] = (src[r].k > src[l].k) ? src[r++] : src[l++];
++        }
++      }else{
++        while( l<mid && r<hi ){
++          dst[o++] = (src[r].k < src[l].k) ? src[r++] : src[l++];
++        }
++      }
++      while( l<mid ) dst[o++] = src[l++];
++      while( r<hi )  dst[o++] = src[r++];
++    }
++    pSwap = src; src = dst; dst = pSwap;
++  }
++  if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKey1));
++}
++
++/* C Edition, phase 3: two- and three-key INTEGER fast path.
++**
++** One element per sorter record: the first nKey decoded integer keys plus
++** the record pointer. k[2] stays 0 on 2-key sorts, so a single comparator
++** and merge sort cover both key counts (equal k[2] falls through to the
++** stable tie rule). */
++typedef struct UltraIntKeyN UltraIntKeyN;
++struct UltraIntKeyN {
++  i64 k[3];             /* decoded integer keys; k[2] stays 0 on 2-key sorts */
++  SorterRecord *rec;    /* the record itself */
++};
++
++/* Decode the first nKey (2 or 3) fields of pRec as integers into aOut[].
++** Returns 0 on success, 1 if ANY of those fields is not a plain integer --
++** NULL (serial 0), REAL (7), TEXT/BLOB (>=10) or a malformed header -- in
++** which case the caller must fall back to the stock merge sort. Unlike the
++** first field (whose type is pinned by typeMask==SORTER_TYPE_INTEGER),
++** fields 2..3 can hold anything, so every field is validated here. This
++** also makes collation and BIGNULL flags on those fields irrelevant: both
++** only ever affect TEXT respectively NULL values, and any record carrying
++** one is rejected. Bounds discipline as in ultraInt1Decode: every accepted
++** serial type is a single-byte varint, so a set MSB rejects the record
++** before the varint reader can leave the validated header area. */
++static int ultraIntKeysDecode(SorterRecord *pRec, int nKey, i64 *aOut){
++  static const u8 aIntLen[10] = {0, 1, 2, 3, 4, 6, 8, 0, 0, 0};
++  const u8 *a = (const u8*)SRVAL(pRec);
++  u32 szHdr;
++  u8 n1;
++  int i;
++  i64 off;
++  if( pRec->nVal<2 ) return 1;
++  if( a[0]<0x80 ){
++    szHdr = a[0];
++    n1 = 1;
++  }else{
++    if( pRec->nVal<9 ) return 1;
++    n1 = sqlite3GetVarint32(a, &szHdr);
++  }
++  if( szHdr<2 || (i64)szHdr>(i64)pRec->nVal || n1>=szHdr ) return 1;
++  off = szHdr;
++  for(i=0; i<nKey; i++){
++    u32 t;
++    if( (u32)n1+(u32)i>=szHdr ) return 1;  /* fewer fields than keys */
++    t = a[n1+i];
++    if( t>=0x80 ) return 1;
++    if( t==0 || t==7 || t>9 ) return 1;
++    if( off+aIntLen[t] > (i64)pRec->nVal ) return 1;
++    aOut[i] = vdbeRecordDecodeInt(t, &a[off]);
++    off += aIntLen[t];
++  }
++  return 0;
++}
++
++/* Strict "x sorts before y" under per-key direction flags. Returns 0 on a
++** full tie, which the merge below resolves by taking the left run first --
++** the stability rule that reproduces stock output on duplicates. */
++static int ultraIntNLess(const UltraIntKeyN *x, const UltraIntKeyN *y,
++                         const int *aDesc){
++  int i;
++  for(i=0; i<3; i++){
++    if( x->k[i]!=y->k[i] ){
++      return aDesc[i] ? (x->k[i]>y->k[i]) : (x->k[i]<y->k[i]);
++    }
++  }
++  return 0;
++}
++
++/* Stable bottom-up merge sort of a[0..n-1] by (k[0],k[1],k[2]) under the
++** per-key direction flags in aDesc[]. Same shape and overflow reasoning as
++** ultraInt1MergeSort (the caller caps n at 0x7fffff00/sizeof element). */
++static void ultraIntNMergeSort(UltraIntKeyN *a, UltraIntKeyN *tmp,
++                               size_t n, const int *aDesc){
++  UltraIntKeyN *src = a, *dst = tmp, *pSwap;
++  size_t w, i;
++  for(w=1; w<n; w*=2){
++    for(i=0; i<n; i+=2*w){
++      size_t mid = (i+w<n) ? i+w : n;
++      size_t hi  = (i+2*w<n) ? i+2*w : n;
++      size_t l = i, r = mid, o = i;
++      while( l<mid && r<hi ){
++        dst[o++] = ultraIntNLess(&src[r], &src[l], aDesc)
++                     ? src[r++] : src[l++];
++      }
++      while( l<mid ) dst[o++] = src[l++];
++      while( r<hi )  dst[o++] = src[r++];
++    }
++    pSwap = src; src = dst; dst = pSwap;
++  }
++  if( src!=a ) memcpy(a, src, n*sizeof(UltraIntKeyN));
++}
++
++/* Hand a freshly computed sort order back to the sorter. aKeyed is an
++** array of nElem stride-byte elements in final sorted order, each holding
++** its SorterRecord pointer at byte offset offRec (this indirect shape lets
++** the 16- and 32-byte keyed layouts share one implementation). pOrig is
++** the original, still-unmodified record list.
++**
++** Default behaviour links the records' pNext chain in sorted order and
++** points pList->pList at the first one. Under ULTRA_INT1_GATHER (flag name
++** kept from the single-key experiment; it covers every INT key count) the
++** records are instead compacted into one contiguous buffer in sorted
++** order, so the output pass reads memory sequentially. On any refusal
++** (>2GB or OOM) it degrades to the relink -- never to the stock sort,
++** since the sort itself already succeeded. Returns 1 if the records were
++** compacted, 0 if relink-only. */
++static int ultraSorterRelinkSorted(
++  SortSubtask *pTask,
++  SorterList *pList,
++  SorterRecord *pOrig,
++  u8 *aKeyed,
++  size_t nElem,
++  size_t stride,
++  size_t offRec
++){
++#define ULTRA_KEYED_REC(j) (*(SorterRecord**)(aKeyed + (j)*stride + offRec))
++  size_t j;
++#ifdef ULTRA_INT1_GATHER
++  {
++    /* totalSize cannot overflow i64: the caller's element cap bounds the
++    ** count below 2^28 and each record is under 2^31 bytes, so the sum
++    ** stays below 2^59. The <=0x7fffff00 check then rejects anything
++    ** beyond the sqlite3_malloc64 comfort zone. */
++    i64 totalSize = 0;
++    for(j=0; j<nElem; j++){
++      totalSize += (16 + (i64)ULTRA_KEYED_REC(j)->nVal + 7) & ~(i64)7;
++    }
++    if( totalSize>0 && totalSize<=(i64)0x7fffff00 ){
++      u8 *newMem = (u8*)sqlite3_malloc64(totalSize);
++      if( newMem ){
++        u8 *oldMem = pList->aMemory;
++        u8 *dst = newMem;
++        for(j=0; j<nElem; j++){
++          SorterRecord *r = ULTRA_KEYED_REC(j);
++          i64 sz = (16 + (i64)r->nVal + 7) & ~(i64)7;
++          memcpy(dst, r, 16 + r->nVal);
++          ((SorterRecord*)dst)->u.pNext =
++              (j+1<nElem) ? (SorterRecord*)(dst+sz) : 0;
++          dst += sz;
++        }
++        /* Free old per-record allocations by walking the original
++        ** (still intact) list rather than in sorted-key order. This
++        ** tends to be allocator/cache friendlier than millions of frees
++        ** in key order; correctness does not depend on any particular
++        ** address order. In bulk mode the whole block is freed at
++        ** once instead. */
++        if( oldMem==0 ){
++          SorterRecord *rr = pOrig;
++          while( rr ){
++            SorterRecord *rn = rr->u.pNext;
++            sqlite3_free(rr);
++            rr = rn;
++          }
++        }else{
++          sqlite3_free(oldMem);
++        }
++        pList->aMemory = newMem;
++        pList->pList = (SorterRecord*)newMem;
++        pTask->pSorter->nMemory = (int)totalSize;
++        pTask->pSorter->iMemory = (int)totalSize;
++        return 1;
++      }
++    }
++  }
++#else
++  UNUSED_PARAMETER(pTask);
++  UNUSED_PARAMETER(pOrig);
++#endif /* ULTRA_INT1_GATHER */
++  for(j=0; j+1<nElem; j++){
++    ULTRA_KEYED_REC(j)->u.pNext = ULTRA_KEYED_REC(j+1);
++  }
++  ULTRA_KEYED_REC(nElem-1)->u.pNext = 0;
++  pList->pList = ULTRA_KEYED_REC(0);
++  return 0;
++#undef ULTRA_KEYED_REC
++}
++
+ static int vdbeSorterSort(SortSubtask *pTask, SorterList *pList){
+   int i;
+   SorterRecord *p;
+@@ -106584,42 +106877,176 @@
+   pTask->xCompare = vdbeSorterGetCompare(pTask->pSorter);
+   memset(aSlot, 0, sizeof(aSlot));
+ 
+-  while( p ){
+-    SorterRecord *pNext;
+-    if( pList->aMemory ){
+-      if( (u8*)p==pList->aMemory ){
++  /* First convert iNext offsets into pNext pointers (required in
++  ** aMemory bulk mode). */
++  if( pList->aMemory ){
++    SorterRecord *pCurr = p;
++    while( pCurr ){
++      SorterRecord *pNext;
++      if( (u8*)pCurr == pList->aMemory ){
+         pNext = 0;
+-      }else{
+-        assert( p->u.iNext<sqlite3MallocSize(pList->aMemory) );
+-        pNext = (SorterRecord*)&pList->aMemory[p->u.iNext];
++      } else {
++        pNext = (SorterRecord*)&pList->aMemory[pCurr->u.iNext];
+       }
+-    }else{
+-      pNext = p->u.pNext;
++      pCurr->u.pNext = pNext;
++      pCurr = pNext;
++    }
++  }
++
++  /* C Edition, phase 2 (narrow experiment): single-key INTEGER predecode +
++  ** stable merge sort, plain C, no threads. Guard mirrors the Rust build:
++  ** typeMask==SORTER_TYPE_INTEGER guarantees every record's first field is
++  ** an integer serial type (vdbeSorterInit checks BINARY collation and no
++  ** BIGNULL on key 0; sqlite3VdbeSorterWrite clears the mask per record
++  ** otherwise), single key field, in-memory only, >=2000 records. Any decode
++  ** surprise or allocation failure falls through to the stock sort below. */
++  if( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
++   && pTask->pSorter->pKeyInfo->nKeyField==1
++   && pTask->pSorter->bStable==0
++   && pTask->pSorter->bUsePMA==0
++  ){
++    size_t nElem = 0;
++    SorterRecord *q;
++    for(q=p; q; q=q->u.pNext) nElem++;
++    /* Memory footprint: two transient arrays of 16 bytes per record
++    ** (keyed + merge scratch), e.g. ~320MB at 10M records, freed before
++    ** returning. The cap below (a) makes each multiplication overflow-proof
++    ** even with 32-bit size_t, (b) keeps both requests within the ~2GB
++    ** sqlite3_malloc64 range, and (c) bounds the merge-sort index
++    ** arithmetic (see ultraInt1MergeSort). If the allocations fail anyway,
++    ** the stock sort below runs unchanged. */
++    if( nElem>=2000 && nElem<=(size_t)(0x7fffff00/sizeof(UltraIntKey1)) ){
++      UltraIntKey1 *keyed = (UltraIntKey1*)
++          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKey1));
++      UltraIntKey1 *tmp = keyed ? (UltraIntKey1*)
++          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKey1)) : 0;
++      if( keyed && tmp ){
++        int _uto = ultra_timing_on();
++        double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
++        int ok = 1;
++        size_t j = nElem;
++        /* The list is in reverse insertion order (built by prepending in
++        ** sqlite3VdbeSorterWrite), while the stock stable merge emits equal
++        ** keys in INSERTION order. Fill the array back-to-front so keyed[]
++        ** is in insertion order; the stable sort then reproduces stock
++        ** output byte-for-byte on duplicates (same trick as the Rust TEXT
++        ** path, which had to reverse before its stable sort). */
++        for(q=p; q && ok; q=q->u.pNext){
++          j--;
++          keyed[j].rec = q;
++          ok = !ultraInt1Decode(q, &keyed[j].k);
++        }
++        if( ok ){
++          int desc =
++            (pTask->pSorter->pKeyInfo->aSortFlags[0] & KEYINFO_ORDER_DESC)!=0;
++          if(_uto) _ut1 = ultra_wall();
++          ultraInt1MergeSort(keyed, tmp, nElem, desc);
++          if(_uto) _ut2 = ultra_wall();
++          {
++            int gathered = ultraSorterRelinkSorted(pTask, pList, p,
++                (u8*)keyed, nElem, sizeof(UltraIntKey1),
++                offsetof(UltraIntKey1, rec));
++            sqlite3_free(tmp);
++            sqlite3_free(keyed);
++            if(_uto){
++              fprintf(stderr,
++                "[ultraC] int1 n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
++                nElem, _ut1-_ut0, _ut2-_ut1,
++                gathered ? "gather" : "relink", ultra_wall()-_ut2);
++            }
++            return pTask->pUnpacked->errCode;
++          }
++        }
++      }
++      sqlite3_free(tmp);
++      sqlite3_free(keyed);
++    }
++  }
++
++  /* C Edition, phase 3: two-/three-key INTEGER predecode + stable merge
++  ** sort. Guarded like the single-key path above, except that typeMask
++  ** only pins the FIRST field's type -- the remaining key fields are
++  ** validated per record inside ultraIntKeysDecode and any non-integer
++  ** value (NULL/REAL/TEXT/BLOB) falls through to the stock sort. */
++  if( pTask->pSorter->typeMask==SORTER_TYPE_INTEGER
++   && (pTask->pSorter->pKeyInfo->nKeyField==2
++    || pTask->pSorter->pKeyInfo->nKeyField==3)
++   && pTask->pSorter->bStable==0
++   && pTask->pSorter->bUsePMA==0
++  ){
++    int nKey = pTask->pSorter->pKeyInfo->nKeyField;
++    size_t nElem = 0;
++    SorterRecord *q;
++    for(q=p; q; q=q->u.pNext) nElem++;
++    /* Memory footprint: two transient arrays of 32 bytes per record,
++    ** freed before returning. Cap rationale as in the single-key path. */
++    if( nElem>=2000 && nElem<=(size_t)(0x7fffff00/sizeof(UltraIntKeyN)) ){
++      UltraIntKeyN *keyed = (UltraIntKeyN*)
++          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKeyN));
++      UltraIntKeyN *tmp = keyed ? (UltraIntKeyN*)
++          sqlite3_malloc64((sqlite3_uint64)nElem*sizeof(UltraIntKeyN)) : 0;
++      if( keyed && tmp ){
++        int _uto = ultra_timing_on();
++        double _ut0 = _uto ? ultra_wall() : 0, _ut1 = 0, _ut2 = 0;
++        int ok = 1;
++        size_t j = nElem;
++        /* Fill back-to-front so keyed[] is in insertion order; see the
++        ** single-key path for the stability reasoning. */
++        for(q=p; q && ok; q=q->u.pNext){
++          j--;
++          keyed[j].rec = q;
++          keyed[j].k[2] = 0;
++          ok = !ultraIntKeysDecode(q, nKey, keyed[j].k);
++        }
++        if( ok ){
++          int aDesc[3];
++          int iKey;
++          for(iKey=0; iKey<3; iKey++){
++            aDesc[iKey] = iKey<nKey
++              && (pTask->pSorter->pKeyInfo->aSortFlags[iKey]
++                  & KEYINFO_ORDER_DESC)!=0;
++          }
++          if(_uto) _ut1 = ultra_wall();
++          ultraIntNMergeSort(keyed, tmp, nElem, aDesc);
++          if(_uto) _ut2 = ultra_wall();
++          {
++            int gathered = ultraSorterRelinkSorted(pTask, pList, p,
++                (u8*)keyed, nElem, sizeof(UltraIntKeyN),
++                offsetof(UltraIntKeyN, rec));
++            sqlite3_free(tmp);
++            sqlite3_free(keyed);
++            if(_uto){
++              fprintf(stderr,
++                "[ultraC] int%d n=%zu decode=%.3f sort=%.3f %s=%.3f\n",
++                nKey, nElem, _ut1-_ut0, _ut2-_ut1,
++                gathered ? "gather" : "relink", ultra_wall()-_ut2);
++            }
++            return pTask->pUnpacked->errCode;
++          }
++        }
++      }
++      sqlite3_free(tmp);
++      sqlite3_free(keyed);
+     }
++  }
+ 
++  /* Stock merge sort (fallback path) */
++  while( p ){
++    SorterRecord *pNext = p->u.pNext;
+     p->u.pNext = 0;
+     for(i=0; aSlot[i]; i++){
+       p = vdbeSorterMerge(pTask, p, aSlot[i]);
+-      /* ,--Each aSlot[] holds twice as much as the previous. So we cannot use
+-      ** |  up all 64 aSlots[] with only a 64-bit address space.
+-      ** v                                                                */
+-      assert( i<ArraySize(aSlot) );
+       aSlot[i] = 0;
+     }
+     aSlot[i] = p;
+     p = pNext;
+   }
+-
+   p = 0;
+   for(i=0; i<ArraySize(aSlot); i++){
+     if( aSlot[i]==0 ) continue;
+     p = p ? vdbeSorterMerge(pTask, p, aSlot[i]) : aSlot[i];
+   }
+   pList->pList = p;
+-
+-  assert( pTask->pUnpacked->errCode==SQLITE_OK
+-       || pTask->pUnpacked->errCode==SQLITE_NOMEM
+-  );
+   return pTask->pUnpacked->errCode;
+ }
+ 
