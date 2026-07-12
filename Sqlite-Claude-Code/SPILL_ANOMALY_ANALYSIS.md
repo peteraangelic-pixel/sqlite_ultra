@@ -129,15 +129,44 @@ architektury sortera. Możliwe przyczyny braku fix:
 
 ---
 
+## Pomiary: spill vs Ultra vs stock in-memory (Debian 12, 10M wierszy)
+
+| konfiguracja | TEXT 1-key | INT 2-key |
+|---|---|---|
+| stock in-memory | 14.36 s | 12.37 s |
+| stock spill → dysk | 4.91 s (2.9×) | 4.35 s (2.8×) |
+| stock spill → RAM (/dev/shm) | 4.62 s (3.1×) | 4.31 s (2.9×) |
+| **Ultra in-memory** | **5.37 s (2.7×)** | **5.13 s (2.4×)** |
+
+## Kluczowa obserwacja: spill i Ultra są szybkie z RÓŻNYCH powodów
+
+**Spill jest szybszy** z dwóch powodów:
+1. Sortuje ~1000 porcji × 10k rekordów — każda mieści się w cache CPU
+2. Merge engine czyta wyniki sekwencyjnie z pliku
+
+**Ultra jest szybsze** z innych powodów:
+1. Predecode kluczy — varint parsowany raz zamiast przy każdym porównaniu
+2. Gather-compaction — eliminuje pointer-chasing przy iteracji wyników
+
+Ultra nadal robi **jeden sort 10M** i nie korzysta z efektu małych sortów
+w cache CPU. Dlatego Ultra jest ~15% wolniejszy od spill na tym CPU
+(5.1–5.4s vs 4.3–4.6s), mimo że eliminuje pointer-chasing.
+
+Brakujący element: cache-friendly sort przez podział na porcje.
+Spill robi to automatycznie. Ultra nie — i to jest świadomy kompromis
+(dodanie tego zamieniłoby prosty patch w reinwencję zewnętrznego
+merge-sortu w RAM, co byłoby trudne do przyjęcia upstream).
+
 ## Wniosek dla pitcha
 
-Anomalia jest **prawdziwym, mierzalnym, zrozumiałym problemem** z jasną
-przyczyną (pointer chasing) i czystym rozwiązaniem (gather-compaction).
+**Nie twierdzimy że Ultra robi to samo co spill** — to byłoby nieprawdziwe.
 
-Kluczowy argument: gather-compaction sprawia że ścieżka in-memory
-osiąga zbliżony czas do ścieżki spill — eliminując sytuację w której
-"danie SQLite więcej pamięci" pogarsza wydajność.
+Prawidłowe sformułowanie:
+- Spill rozwiązuje pointer-chasing *przy okazji*, przez strukturę I/O
+- Ultra rozwiązuje pointer-chasing *celowo*, przez gather-compaction
+- Oba eliminują główny bottleneck stock in-memory
+- Ultra osiąga zbliżony czas do spill (2.4–2.7× vs 2.8–3.1×) bez I/O
 
-Nie ma potrzeby "naprawiania spill path" — **spill działa dobrze**.
-Trzeba naprawić **in-memory path** żeby działała tak dobrze jak spill.
-I właśnie to robi patch.
+Kluczowy argument pozostaje: **danie SQLite więcej pamięci (duży cache_size)
+pogarsza wydajność** — Ultra to naprawia. Nikt nie chce sytuacji gdzie
+"więcej RAM = wolniejszy". Patch eliminuje ten paradoks.
