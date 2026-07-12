@@ -1,0 +1,47 @@
+# Bench na NATYWNYM ARM64 (runner GitHub ubuntu-24.04-arm — prawdziwy krzem,
+# zero emulacji QEMU; emulacja fałszuje proporcje stock/ultra, bo zawyża koszt
+# instrukcji przy niezmienionym koszcie pamięci, a nasz zysk to właśnie pamięć).
+# Oś pomiaru: architektura ARM + glibc. Oś bionic domyka Dockerfile.android.
+name: ARM64 bench (native, glibc)
+
+on:
+  push:
+    branches: [c-port-3533-port]
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: Sqlite-Claude-Code
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hardware info
+        run: |
+          uname -m
+          lscpu | grep -E 'Model name|CPU\(s\)|L3' || true
+          gcc --version | head -1
+
+      - name: Run benchmark
+        run: |
+          set -o pipefail
+          # Bieg 1 buduje bazę i rozgrzewa (writeback po INSERT 527 MB zawyża
+          # stock nawet o dwie trzecie — zmierzone na WSL2); bieg 2 = oficjalny.
+          # threads dopasowane do maszyny — runner ma 2 vCPU, threads=8 byłoby
+          # oversubscription, nie pomiarem.
+          bash ./bench_linux.sh --runs 3 --threads "$(nproc)" --out ./_bench_arm > bench_arm_warm.log 2>&1
+          sync; sleep 20
+          bash ./bench_linux.sh --runs 3 --threads "$(nproc)" --out ./_bench_arm | tee bench_arm.log
+
+      - name: Job summary
+        run: |
+          { echo '## ARM64 bench (native)'; echo '```'; cat bench_arm.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-arm-log
+          path: Sqlite-Claude-Code/bench_arm.log

@@ -1,15 +1,21 @@
 #!/bin/bash
-# bench_linux.sh — sanity check wyników na Linuksie (WSL2), niezależny od MSYS2.
+# bench_linux.sh — sanity check wyników na platformach uniksowych (glibc, musl,
+# bionic/Termux, Apple libc), niezależny od MSYS2.
 #
-# Powód: wszystkie liczby w UPSTREAM_PITCH.md pochodzą z Windows/MSYS2-MinGW64,
-# a maintainerzy SQLite pracują na Linuksie. Ten skrypt odtwarza tabelę wyników
-# z pitcha (INT 2-key, INT 3-key, TEXT 1-key; stock vs serial vs threads=8)
-# na natywnym gcc/glibc i wypisuje MEDIANY, żeby dało się je porównać 1:1.
+# Powód: liczby w UPSTREAM_PITCH.md pochodzą z Windows/MSYS2-MinGW64 i WSL2/glibc.
+# Ten skrypt odtwarza tabelę wyników z pitcha (INT 2-key, INT 3-key, TEXT 1-key;
+# stock vs serial vs threads=N) na natywnym toolchainie i wypisuje MEDIANY.
 #
-# Wymaga: gcc, dwa źródła amalgamacji:
-#   --stock-src  czysty stock 3.53.3 (w repo: ../sqlite3.c, untracked)
+# Przenośność:
+#   CC   (env)  — kompilator, domyślnie gcc (Termux/macOS: CC=clang)
+#   LIBS (env)  — biblioteki linkera, domyślnie "-lpthread -lm -ldl"
+#                 (bionic: LIBS="-lm" — pthread/dl są w libc)
+#   timer       — date +%N (GNU coreutils); fallback: python3/perl (macOS/BSD)
+#   md5         — md5sum (GNU/busybox); fallback: md5 -q (macOS)
+#
+# Źródła amalgamacji:
+#   --stock-src  czysty stock 3.53.3 (domyślnie ./stock_3533/sqlite3.c, w repo)
 #   --ultra-src  sqlite3.c z tej gałęzi (linia stabilna)
-# Buduje binarki do $OUT (domyślnie ./_bench_linux), bazę 10M do $OUT/bench_10m.db.
 #
 # Użycie: ./bench_linux.sh [--runs 5] [--threads 8] [--out DIR]
 #         [--stock-src PATH] [--ultra-src PATH]
@@ -19,8 +25,10 @@ set -eu
 RUNS=5
 THREADS=8
 OUT=./_bench_linux
-STOCK_SRC=../sqlite3.c
+STOCK_SRC=./stock_3533/sqlite3.c
 ULTRA_SRC=./sqlite3.c
+CC=${CC:-gcc}
+LIBS=${LIBS:--lpthread -lm -ldl}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -33,9 +41,25 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-command -v gcc >/dev/null || { echo "brak gcc — zainstaluj: sudo apt install -y build-essential" >&2; exit 1; }
+command -v "$CC" >/dev/null || { echo "brak kompilatora: $CC (ustaw env CC)" >&2; exit 1; }
 [ -f "$STOCK_SRC" ] || { echo "brak stock source: $STOCK_SRC" >&2; exit 1; }
 [ -f "$ULTRA_SRC" ] || { echo "brak ultra source: $ULTRA_SRC" >&2; exit 1; }
+
+# --- timer: date +%N tylko na GNU; na macOS/BSD %N zostaje literalnie ---
+if [ "$(date +%N | tr -d 0-9)" = "" ]; then
+  now(){ date +%s.%N; }
+elif command -v python3 >/dev/null; then
+  now(){ python3 -c 'import time; print(f"{time.time():.3f}")'; }
+else
+  now(){ perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
+fi
+
+# --- md5 strumienia: GNU md5sum albo BSD md5 -q ---
+if command -v md5sum >/dev/null; then
+  md5stream(){ md5sum | cut -d' ' -f1; }
+else
+  md5stream(){ md5 -q; }
+fi
 
 mkdir -p "$OUT"
 STOCK_EXE=$OUT/sqlite3_stock
@@ -45,13 +69,12 @@ N=10000000
 
 # Te same flagi dla obu binarek; różnica wyłącznie w źródle i -DULTRA_INT1_GATHER.
 CFLAGS="-O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 -DSQLITE_TEMP_STORE=2"
-LIBS="-lpthread -lm -ldl"
 
 build(){ # src exe extra
   local src=$1 exe=$2 extra=${3:-}
   [ -x "$exe" ] && return 0
-  echo "== build $(basename "$exe") =="
-  gcc $CFLAGS $extra "$src" shell.c -o "$exe" $LIBS
+  echo "== build $(basename "$exe") [$CC] =="
+  "$CC" $CFLAGS $extra "$src" shell.c -o "$exe" $LIBS
 }
 
 build "$STOCK_SRC" "$STOCK_EXE"
@@ -99,13 +122,13 @@ run_case(){ # exe label pragmas query
   local exe=$1 label=$2 pragmas=$3 query=$4
   local i t0 t1 out times=() path=""
   for i in $(seq 1 "$RUNS"); do
-    t0=$(date +%s.%N)
+    t0=$(now)
     out=$( ULTRA_TIMING=1 "$exe" "$DB" <<EOF 2>&1
 $pragmas
 $query
 EOF
     )
-    t1=$(date +%s.%N)
+    t1=$(now)
     times+=( "$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.3f", b-a}')" )
     case "$out" in *"[ultraC]"*) path="fast" ;; esac
   done
@@ -138,7 +161,7 @@ run_case "$STOCK_EXE" "TEXT 1-key stock in-memory"  "$BIG"                      
 echo
 echo "== md5 parity (ultra vs stock, in-memory) =="
 for full in "$s_int2" "$s_int3" "$s_text"; do
-  m_s=$( "$STOCK_EXE" "$DB" <<EOF | md5sum | cut -d' ' -f1
+  m_s=$( "$STOCK_EXE" "$DB" <<EOF | md5stream
 $BIG
 .mode list
 $full;
@@ -146,7 +169,7 @@ EOF
   )
   # .output /dev/null: PRAGMA threads=N wypisuje wartość — bez tego md5 ultra
   # ma dodatkowy wiersz "8" i parity fałszywie failuje.
-  m_u=$( "$ULTRA_EXE" "$DB" <<EOF | md5sum | cut -d' ' -f1
+  m_u=$( "$ULTRA_EXE" "$DB" <<EOF | md5stream
 $BIG
 .output /dev/null
 PRAGMA threads=$THREADS;

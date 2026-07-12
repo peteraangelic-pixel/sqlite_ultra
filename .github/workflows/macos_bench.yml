@@ -1,0 +1,46 @@
+# Bench na realnym Apple Silicon (runner GitHub macos-latest = arm64, Apple libc).
+# Odpala się przy każdym pushu na c-port-3533-port; można też ręcznie (workflow_dispatch).
+# Wyniki lądują w logu kroku "Run benchmark" oraz w podsumowaniu joba.
+name: macOS bench (Apple Silicon)
+
+on:
+  push:
+    branches: [c-port-3533-port]
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: Sqlite-Claude-Code
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hardware info
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          sysctl -n hw.ncpu hw.memsize
+          clang --version | head -1
+
+      - name: Run benchmark
+        run: |
+          set -o pipefail
+          # Bieg 1 buduje bazę i rozgrzewa (writeback po INSERT zawyża stock);
+          # bieg 2 na gotowej bazie = oficjalny.
+          bash ./bench_linux.sh --runs 3 --threads "$(sysctl -n hw.ncpu)" --out ./_bench_macos > bench_macos_warm.log 2>&1
+          sync; sleep 20
+          bash ./bench_linux.sh --runs 3 --threads "$(sysctl -n hw.ncpu)" --out ./_bench_macos | tee bench_macos.log
+
+      - name: Job summary
+        run: |
+          { echo '## macOS bench (Apple Silicon)'; echo '```'; cat bench_macos.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-macos-log
+          path: Sqlite-Claude-Code/bench_macos.log

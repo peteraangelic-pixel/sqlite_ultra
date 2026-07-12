@@ -1,0 +1,35 @@
+# Symulacja Androida: środowisko Termux (bionic libc) w kontenerze x86_64.
+#
+# CO TEN OBRAZ MIERZY: efekt bionic libc na tym samym CPU co host (Ryzen) —
+# porównywalny 1:1 z biegami glibc (WSL2) i musl (Alpine). Kompilacja i run
+# przez toolchain Termuksa (clang linkujący do bionic).
+#
+# CZEGO NIE MIERZY: wydajności ARM. Obraz ARM64 na hoście x86_64 działałby
+# przez emulację QEMU, a czasy spod emulacji są bezwartościowe pomiarowo.
+# Realne liczby "smartfonowe" wymagają fizycznego urządzenia (Termux z F-Droid,
+# te same komendy co niżej — bench_linux.sh działa tam bez zmian).
+#
+# Build (z katalogu Sqlite-Claude-Code):
+#   docker build -f Dockerfile.android -t sqlite-ultra-android .
+# Run:
+#   docker run --rm sqlite-ultra-android
+FROM termux/termux-docker:x86_64
+
+# Termux odmawia działania jako root (jak na prawdziwym Androidzie) —
+# wszystko robimy jako nieuprzywilejowany user "system" (uid 1000).
+USER system
+
+# pkg = apt Termuksa; clang to jedyny kompilator na tej platformie.
+RUN pkg update -y && pkg install -y clang
+
+# WORKDIR tworzyłby katalog jako root (nawet po USER) — zakładamy go jawnie.
+USER root
+RUN mkdir -p /data/data/com.termux/files/home/app && \
+    chown system:system /data/data/com.termux/files/home/app
+USER system
+WORKDIR /data/data/com.termux/files/home/app
+COPY --chown=system:system . .
+
+# bionic: pthread i dl są częścią libc — nie ma osobnych -lpthread/-ldl.
+ENV CC=clang LIBS=-lm
+CMD ["bash", "./bench_linux.sh", "--runs", "3"]

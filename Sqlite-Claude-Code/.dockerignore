@@ -1,0 +1,9 @@
+# Do obrazu bench potrzebne są tylko: sqlite3.c (ultra), stock_3533/sqlite3.c,
+# shell.c, sqlite3.h, sqlite3ext.h, bench_linux.sh. Reszta zostaje poza kontekstem.
+OLD/
+Best/
+*.exe
+*.db
+*.log
+_bench_*/
+archive*/
