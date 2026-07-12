@@ -22,6 +22,11 @@ USER system
 # pkg = apt Termuksa; clang to jedyny kompilator na tej platformie.
 RUN pkg update -y && pkg install -y clang
 
+# WORKDIR tworzyłby katalog jako root (nawet po USER) — zakładamy go jawnie.
+USER root
+RUN mkdir -p /data/data/com.termux/files/home/app && \
+    chown system:system /data/data/com.termux/files/home/app
+USER system
 WORKDIR /data/data/com.termux/files/home/app
 COPY --chown=system:system . .
 
