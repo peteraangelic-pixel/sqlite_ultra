@@ -70,6 +70,28 @@ multi-key TEXT all fall back to stock.
 | 3-key INTEGER | — | 2.41 s | 2.24 s |
 | any key shape, PMA spill (default cache) | baseline | parity | parity |
 
+### Linux sanity check (added 2026-07-12)
+
+The table above is from Windows/MSYS2. We re-ran the same benchmark natively
+on Linux (WSL2 Ubuntu 24.04, gcc 13.3/glibc, same machine, same flags, same
+deterministic 10M-row dataset; medians of 5; details in
+`LINUX_BENCH_REPORT.md`):
+
+| workload (in-memory) | stock | patched, serial | patched, `threads=8` |
+|---|---|---|---|
+| 2-key INTEGER | 7.97 s | 3.83 s (2.1×) | 3.75 s |
+| 3-key INTEGER | 8.18 s | 3.92 s (2.1×) | 3.84 s |
+| 1-key TEXT (BINARY) | 9.25 s | 4.26 s (2.2×) | 4.14 s |
+
+Findings: the speedup holds on Linux at 2.1–2.2×, output remains
+byte-identical to stock (md5 over full result sets, serial and threaded),
+and the spill-vs-in-memory anomaly reproduces (stock TEXT: 8.09 s spilling
+vs 9.62 s fully in memory). On glibc the win comes almost entirely from the
+serial predecode + gather steps: glibc's sort is fast enough that the
+parallel sort adds only ~2% there, whereas on Windows/msvcrt it is worth
+another ~2× on TEXT. In other words, the cache-locality core of the patch
+carries the result on Linux even in a purely serial build.
+
 Honest scope statement: the fast path only engages for in-memory sorts.
 With the default cache size, 10M-row sorts spill to PMA and the patch
 neither helps nor hurts (measured parity). We measured two spill-path
