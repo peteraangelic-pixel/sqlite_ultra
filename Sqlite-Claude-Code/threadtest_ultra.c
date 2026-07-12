@@ -140,7 +140,9 @@ static void *worker(void *arg){
             }
         }
 
-        ta->iters_done = iter + 1;
+        /* atomik: monitor postępu czyta z głównego wątku (inaczej TSan
+           słusznie zgłasza data race w samym harnessie) */
+        __atomic_store_n(&ta->iters_done, iter + 1, __ATOMIC_RELAXED);
     }
 
     sqlite3_close(db);
@@ -247,8 +249,9 @@ int main(int argc, char **argv){
         nanosleep(&ts, NULL);
         int total_done = 0, all_done = 1;
         for(int i = 0; i < g_nthread; i++){
-            total_done += args[i].iters_done;
-            if(args[i].iters_done < g_niters) all_done = 0;
+            int done = __atomic_load_n(&args[i].iters_done, __ATOMIC_RELAXED);
+            total_done += done;
+            if(done < g_niters) all_done = 0;
         }
         printf("\r  progress: %d / %d iters-thread    ",
                total_done, g_nthread * g_niters);
