@@ -154,6 +154,20 @@ not change behaviour for any of these.
 - Concurrent correctness: 8-thread × 30k-row × 20-iteration test
   (independent connections, rotating `PRAGMA threads=1..4`): zero
   checksum mismatches, zero crashes.
+- **`fuzzcheck`** (SQLite's own fuzzer, native 3.53.3 harness): fuzzdata1–8
+  corpus, 46 391 test cases + 9 703 query invariants, four configurations
+  (stock / ultra-default / ultra-forced-guard serial / ultra-forced-guard
+  threaded). Zero errors in all four. The forced-guard run triggered the
+  fast path 7 492 times, including under the 50 MB memory limit
+  (exercising OOM fallback paths), so the fuzzer genuinely exercised the
+  fast-path code rather than bypassing it.
+- **`threadtest3`** (SQLite's official concurrent stress test, native 3.53.3
+  harness): 0 errors out of 15 tests × 2 configurations (default guard and
+  forced parallel).
+- **ThreadSanitizer**: concurrent ORDER BY workload, default guard and
+  forced parallel sort/gather. Zero data races in `sqlite3.c` ultra code.
+  (The two `static` env-knob variables identified as a potential TSan hit
+  were replaced with per-call `getenv()` reads before this run.)
 
 ---
 
