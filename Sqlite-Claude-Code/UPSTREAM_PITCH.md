@@ -29,10 +29,16 @@ A measurement that makes this vivid (TEXT single-key, 10M rows):
 | default cache → external merge (PMA spill, ~1.2 GB temp I/O) | 5.96 s |
 | large cache → fully in-memory sort | **9.23 s** |
 
-Stock SQLite is *faster when it spills to disk* than when it sorts the
-same data entirely in RAM, because the spill path writes and reads
-sequentially while the in-memory path chases pointers. That gap is the
-opportunity this patch targets.
+Stock SQLite is *faster when it spills* than when it sorts the same data
+entirely in RAM. The disk is not the reason: redirecting the spill to a
+RAM-backed filesystem changes the time by only ~6% (the OS page cache
+absorbs the I/O either way). The spill path wins for two CPU-level
+reasons: it sorts small batches that fit in the CPU cache (one PMA at a
+time instead of one 10M-element sort that thrashes the LLC), and its
+merge phase reads sequentially, so the hardware prefetcher is effective.
+The in-memory path, by contrast, traverses the sorted `SorterRecord`
+list — random pointer chasing on every row. That gap is the opportunity
+this patch targets; a fuller write-up is in `SPILL_ANOMALY_ANALYSIS.md`.
 
 (Note: this diagnostic pair comes from the `pma_bench.sh` dataset; the
 results table below uses a different benchmark table, so absolute times
@@ -117,6 +123,19 @@ spilling workloads the effective lever is the existing
 `PRAGMA threads`. With `PRAGMA cache_size` raised so the sort stays in
 memory, the patched build reaches the speedups above, while stock — as
 shown — gets *slower* in the same configuration.
+
+The patch and the spill path attack different halves of the problem:
+spill gets its speed from cache-sized batch sorts plus sequential merge
+reads, the patch from one-time key predecoding plus a compacted,
+sequentially-iterable result. The patch still performs one large sort,
+so it does not inherit spill's cache-sized-batch advantage — a deliberate
+simplicity trade-off (we prototyped chunked in-RAM sorting and rejected
+it: ~15% ceiling on cache-starved CPUs, ~0% on desktop CPUs, at the cost
+of reimplementing an external merge sort in memory). In practice the
+patched in-memory path was faster than stock's spill path outright in
+six of our seven environments; the exception was a 2-vCPU VM with a
+small last-level cache, where stock spill kept a ~9% edge. Details in
+`SPILL_ANOMALY_ANALYSIS.md`.
 
 ## Correctness validation
 
