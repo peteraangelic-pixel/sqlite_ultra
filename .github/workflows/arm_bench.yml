@@ -28,8 +28,12 @@ jobs:
       - name: Run benchmark
         run: |
           set -o pipefail
+          # Bieg 1 buduje bazę i rozgrzewa (writeback po INSERT 527 MB zawyża
+          # stock nawet o dwie trzecie — zmierzone na WSL2); bieg 2 = oficjalny.
           # threads dopasowane do maszyny — runner ma 2 vCPU, threads=8 byłoby
-          # oversubscription, nie pomiarem
+          # oversubscription, nie pomiarem.
+          bash ./bench_linux.sh --runs 3 --threads "$(nproc)" --out ./_bench_arm > bench_arm_warm.log 2>&1
+          sync; sleep 20
           bash ./bench_linux.sh --runs 3 --threads "$(nproc)" --out ./_bench_arm | tee bench_arm.log
 
       - name: Job summary
