@@ -1,0 +1,13 @@
+# Symulacja IoT/routerów: Alpine Linux + musl libc, ten sam CPU co host.
+# Mierzy wyłącznie efekt biblioteki standardowej (musl vs glibc) — architektura
+# bez zmian, więc porównanie z biegiem WSL2/glibc jest 1:1.
+#
+# Build (z katalogu Sqlite-Claude-Code):
+#   docker build -f Dockerfile.alpine -t sqlite-ultra-alpine .
+# Run:
+#   docker run --rm sqlite-ultra-alpine
+FROM alpine:latest
+RUN apk update && apk add --no-cache build-base bash coreutils
+WORKDIR /app
+COPY . .
+CMD ["bash", "./bench_linux.sh", "--runs", "3"]
