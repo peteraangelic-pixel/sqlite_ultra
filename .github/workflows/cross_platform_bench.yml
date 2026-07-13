@@ -267,3 +267,4 @@ jobs:
             [ "$MS" = "$MU" ] && echo "md5 OK $QL ($MS)" || { echo "md5 FAIL $QL"; exit 1; }
           done
 # workflow trigger Mon Jul 13 16:59:54 UTC 2026
+# last trigger: Mon Jul 13 17:02:54 UTC 2026
