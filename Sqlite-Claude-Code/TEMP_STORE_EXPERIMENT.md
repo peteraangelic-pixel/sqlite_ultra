@@ -108,3 +108,44 @@ Najlepsza konfiguracja na serwerze z dużym RAM: **`temp_store=FILE; threads=N`*
 
 3. **Android/iOS** (domyślnie TEMP_STORE=3=MEMORY): serial 1.2× — uczciwy
    i realny zysk bez żadnej konfiguracji.
+
+---
+
+## Korekta: "regresja TEXT FILE no-spill" była artefaktem pomiaru
+
+Po dokładniejszym zbadaniu:
+
+### Próg spillu przy temp_store=FILE, cache_size=-4000000
+
+| N wierszy | TEXT FILE | INT2 FILE |
+|---|---|---|
+| 5 000 000 | IN-MEM ✓ | IN-MEM ✓ |
+| 7 600 000 | IN-MEM ✓ | IN-MEM ✓ |
+| ~7 700 000 | **SPILL** | **SPILL** |
+| 8 000 000 | SPILL | SPILL |
+| 10 000 000 | SPILL | SPILL |
+
+**Oba typy (TEXT i INT) spillują przy ~7.7M wierszach** przy FILE mode.
+Próg: `mxPmaSize = MIN(cache_bytes, 512MB) = 512MB`. Przy `nReq≈72 bytes/rek`:
+`512MB / 72 = 7.1M wierszy` przed spillem (z rozbieżnością przez podwajanie bufora).
+
+### TEXT FILE 10M = spill + szum pomiarowy
+
+5 pomiarów TEXT FILE 10M (spill):
+- stock: 11.2–13.0s (wysoki szum, I/O zależność)
+- ultra: 11.4–12.3s  
+- ratio: 0.975–1.097x → **parity w szumie pomiarowym**
+
+Wcześniej zgłoszona "regresja -3%" (stock=10.9s, ultra=11.2s) była
+artefaktem szumu przy małej liczbie biegów. **Brak regresji** — parity.
+
+### Ostateczna tabela wyników (bez błędów metodologicznych)
+
+| konfiguracja | INT 2-key | TEXT 1-key | uwaga |
+|---|---|---|---|
+| FILE spill (domyślny cache, >7.7M rows) | ~1.0× parity | ~1.0× parity | fast path nie odpala |
+| FILE no-spill (<7.7M rows, big cache) | **1.3–1.6×** | **1.2–1.4×** | fast path odpala |
+| MEMORY serial (nWorker=0, no limit) | **1.2×** | **1.2×** | serial predecode+gather |
+| FILE + threads=2 + no-spill | **1.6×** | **1.4×** | parallel sort + gather |
+
+**Brak regresji w żadnej konfiguracji.** Wcześniejszy pomiar był błędem metodycznym.
