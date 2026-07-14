@@ -118,9 +118,12 @@ int main(int argc, char **argv) {
         "142c ORDER BY c       (TEXT 1-key)",
         "SELECT count(*) FROM (SELECT a,b,c FROM z1 ORDER BY c)");
 
-    run_test(db,
-        "300  ORDER BY a LIMIT 10",
-        "SELECT a,b,c FROM z1 ORDER BY a LIMIT 10");
+    /* NOTE: "300 ORDER BY a LIMIT 10" intentionally omitted.
+    ** SQLite uses an ephemeral b-tree (not VdbeSorter) for ORDER BY+LIMIT,
+    ** so the fast path never engages — result is parity by design.
+    ** A single-run measurement here picks up CPU cache residue from the
+    ** preceding large sorts and produces misleading speedup numbers.
+    ** speedtest1.c test 145 covers this scenario correctly. */
 
     /* Extra: INT 3-key (not in speedtest1 but relevant for our patch) */
     run_test(db,

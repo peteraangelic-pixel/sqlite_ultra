@@ -12,6 +12,18 @@ All 4 platforms passed simultaneously. md5 parity: OK on all platforms.
 
 ## Results
 
+> **Note on test 300 (ORDER BY a LIMIT 10):** This test was removed from
+> `bench_orderby.c` after discovering it produces misleading results.
+> SQLite uses an ephemeral b-tree (not VdbeSorter) for ORDER BY+LIMIT,
+> so the fast path never engages — parity is the correct outcome.
+> The single-run measurement was picking up CPU cache residue from the
+> preceding large sorts, producing a spurious apparent speedup on some
+> machines. Claude Code's speedtest1 run on WSL2 correctly showed
+> ratio 0.99 for test 145 (same scenario). Tables below reflect only
+> tests where the fast path actually fires.
+
+## Results (corrected — test 300 removed)
+
 ### macOS Apple Silicon — ARM64 / Apple libc (1M rows)
 
 | test | stock | ultra | speedup |
@@ -19,7 +31,7 @@ All 4 platforms passed simultaneously. md5 parity: OK on all platforms.
 | 142  ORDER BY a       (INT 1-key) | 0.428 s | 0.363 s | **1.18×** |
 | 142b ORDER BY a,b     (INT 2-key) | 0.555 s | 0.334 s | **1.66×** |
 | 142c ORDER BY c       (TEXT 1-key) | 0.595 s | 0.371 s | **1.60×** |
-| 300  ORDER BY a LIMIT 10 | 0.042 s | 0.045 s | ~1.0× |
+| ~~300  ORDER BY a LIMIT 10~~ | ~~0.042 s~~ | ~~0.045 s~~ | ~~parity~~ | *removed — b-tree path, see note* |
 | 142d ORDER BY a,b,rowid (INT 3-key) | 0.461 s | 0.323 s | **1.43×** |
 
 ### Alpine Linux / musl libc — IoT / router (1M rows)
