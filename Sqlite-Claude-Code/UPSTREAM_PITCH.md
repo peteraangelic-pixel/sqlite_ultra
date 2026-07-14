@@ -154,6 +154,18 @@ not change behaviour for any of these.
 - Concurrent correctness: 8-thread × 30k-row × 20-iteration test
   (independent connections, rotating `PRAGMA threads=1..4`): zero
   checksum mismatches, zero crashes.
+- **`speedtest1` neutrality** (SQLite's own benchmark, `--size 1000`, ~4.52M
+  test operations): stock 77.10 s vs patched 77.18 s, ratio 1.001 — no
+  measurable regression across VACUUM, index builds, JOINs, triggers, JSON,
+  FP, CTE, R-tree. Measured on WSL2 / native ext4 / ABBA interleaving /
+  core-pinned to eliminate clock and thermal noise. Tests 142/145 (ORDER BY)
+  show ratio 0.99 — fast path correctly does not engage on the small,
+  heavily-filtered result sets those tests produce.
+- **`bench_orderby`** (speedtest1-style, mirrors tests 142/142b/142c/300,
+  1M rows in-memory, 4 platforms via GitHub Actions): consistent speedup
+  on macOS/Apple libc, Alpine/musl, Windows/msvcrt, Linux ARM64/glibc —
+  no regressions on any platform. Best results: INT 2-key 1.66× (macOS),
+  TEXT 1-key 1.60× (macOS), INT 1-key 1.42× (Alpine/musl).
 
 ---
 
