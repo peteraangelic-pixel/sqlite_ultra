@@ -80,11 +80,15 @@ jobs:
 
           tr -d '\r' < ob_stock.log | grep '^CHECK' > ob_s.chk || true
           tr -d '\r' < ob_ultra.log | grep '^CHECK' > ob_u.chk || true
-          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; exit 1; }
-          if diff -u ob_s.chk ob_u.chk; then
+          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; cat ob_stock.log; exit 1; }
+          if [ "$(cat ob_s.chk)" = "$(cat ob_u.chk)" ]; then
             echo "ORDER PARITY OK (macOS) - stock i ultra daja identycznie posortowane wyjscie"
+            cat ob_s.chk
           else
-            echo "::error::ORDER PARITY FAIL (macOS)"; diff -u ob_s.chk ob_u.chk | head -30; exit 1
+            echo "::error::ORDER PARITY FAIL (macOS)"
+            echo "--- stock ---"; cat ob_s.chk
+            echo "--- ultra ---"; cat ob_u.chk
+            exit 1
           fi
 
       - name: "Benchmark harness (3 runs)"
@@ -123,7 +127,9 @@ jobs:
   # ── 2. Linux ARM64 / QEMU ────────────────────────────────────
   bench-linux-arm64:
     name: "Linux ARM64 / glibc (QEMU — Android/RPi)"
-    runs-on: ubuntu-latest
+    # Pinned: the ubuntu-latest label is migrating to Ubuntu 26 and the cross
+    # toolchain package names are not guaranteed there yet.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: Sqlite-Claude-Code
@@ -133,10 +139,13 @@ jobs:
       - name: "Install cross-compiler + QEMU"
         run: |
           sudo apt-get -o Acquire::Retries=5 update -qq || sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static \
-          || sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-            gcc-aarch64-linux-gnu qemu-user-static
+          if ! sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+                 gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static; then
+            echo "::warning::full cross toolchain install failed, retrying minimal set"
+            sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+                 gcc-aarch64-linux-gnu qemu-user-static
+          fi
+          apt-cache policy gcc-aarch64-linux-gnu qemu-user-static | head -20
           aarch64-linux-gnu-gcc --version | head -1
         working-directory: .
 
@@ -171,11 +180,15 @@ jobs:
 
           tr -d '\r' < ob_stock.log | grep '^CHECK' > ob_s.chk || true
           tr -d '\r' < ob_ultra.log | grep '^CHECK' > ob_u.chk || true
-          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; exit 1; }
-          if diff -u ob_s.chk ob_u.chk; then
+          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; cat ob_stock.log; exit 1; }
+          if [ "$(cat ob_s.chk)" = "$(cat ob_u.chk)" ]; then
             echo "ORDER PARITY OK (ARM64/QEMU) - stock i ultra daja identycznie posortowane wyjscie"
+            cat ob_s.chk
           else
-            echo "::error::ORDER PARITY FAIL (ARM64/QEMU)"; diff -u ob_s.chk ob_u.chk | head -30; exit 1
+            echo "::error::ORDER PARITY FAIL (ARM64/QEMU)"
+            echo "--- stock ---"; cat ob_s.chk
+            echo "--- ultra ---"; cat ob_u.chk
+            exit 1
           fi
 
       - name: "Build 500k database"
@@ -262,11 +275,15 @@ jobs:
 
           tr -d '\r' < ob_stock.log | grep '^CHECK' > ob_s.chk || true
           tr -d '\r' < ob_ultra.log | grep '^CHECK' > ob_u.chk || true
-          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; exit 1; }
-          if diff -u ob_s.chk ob_u.chk; then
+          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; cat ob_stock.log; exit 1; }
+          if [ "$(cat ob_s.chk)" = "$(cat ob_u.chk)" ]; then
             echo "ORDER PARITY OK (Alpine/musl) - stock i ultra daja identycznie posortowane wyjscie"
+            cat ob_s.chk
           else
-            echo "::error::ORDER PARITY FAIL (Alpine/musl)"; diff -u ob_s.chk ob_u.chk | head -30; exit 1
+            echo "::error::ORDER PARITY FAIL (Alpine/musl)"
+            echo "--- stock ---"; cat ob_s.chk
+            echo "--- ultra ---"; cat ob_u.chk
+            exit 1
           fi
 
       - name: "Build 2M database"
@@ -355,11 +372,15 @@ jobs:
 
           tr -d '\r' < ob_stock.log | grep '^CHECK' > ob_s.chk || true
           tr -d '\r' < ob_ultra.log | grep '^CHECK' > ob_u.chk || true
-          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; exit 1; }
-          if diff -u ob_s.chk ob_u.chk; then
+          test -s ob_s.chk || { echo "::error::no CHECK lines from stock build"; cat ob_stock.log; exit 1; }
+          if [ "$(cat ob_s.chk)" = "$(cat ob_u.chk)" ]; then
             echo "ORDER PARITY OK (Windows/MSYS2) - stock i ultra daja identycznie posortowane wyjscie"
+            cat ob_s.chk
           else
-            echo "::error::ORDER PARITY FAIL (Windows/MSYS2)"; diff -u ob_s.chk ob_u.chk | head -30; exit 1
+            echo "::error::ORDER PARITY FAIL (Windows/MSYS2)"
+            echo "--- stock ---"; cat ob_s.chk
+            echo "--- ultra ---"; cat ob_u.chk
+            exit 1
           fi
 
       - name: "Build 2M database"
