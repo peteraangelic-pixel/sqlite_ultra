@@ -1,0 +1,16 @@
+# b4_thp: dependent pointer chase, 1 chain, TLB pressure test
+working set 16 MB (pages: 4096 x 4K, 8 x 2M)
+  4 KiB pages  :    63.9 ns/load  (AnonHugePages=0 kB)
+  MADV_HUGEPAGE:    62.0 ns/load  (AnonHugePages=14336 kB)
+  -> huge pages gain: 1.03x
+
+working set 64 MB (pages: 16384 x 4K, 32 x 2M)
+  4 KiB pages  :   125.6 ns/load  (AnonHugePages=0 kB)
+  MADV_HUGEPAGE:   110.4 ns/load  (AnonHugePages=63488 kB)
+  -> huge pages gain: 1.14x
+
+working set 256 MB (pages: 65536 x 4K, 128 x 2M)
+  4 KiB pages  :   176.2 ns/load  (AnonHugePages=0 kB)
+  MADV_HUGEPAGE:   174.3 ns/load  (AnonHugePages=260096 kB)
+  -> huge pages gain: 1.01x
+

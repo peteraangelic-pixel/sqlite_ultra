@@ -1,0 +1,10 @@
+# compiled binaries - rebuild with ./run_all.sh
+b1
+b2
+b3
+b4_thp
+b5_scalar
+b5_vec
+b6
+dbg
+dbg2

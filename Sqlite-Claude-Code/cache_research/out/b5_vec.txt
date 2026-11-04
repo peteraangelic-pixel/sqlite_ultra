@@ -1,0 +1,26 @@
+# b5_simd v2  build=AVX-512
+# -ffast-math ON
+
+## PART 1: layout (AoS vs SoA), same useful work
+### working set ~2 MB (L2 is 1.25 MB)
+           elements=131072 (0 MB)
+    AoS 16B/particle :   1867.0 Melem/s   (  29.9 GB/s streamed)
+    SoA  4B/particle :   7421.1 Melem/s   (  29.7 GB/s streamed)
+    -> layout gain   :     3.97x  (bandwidth-limited regime)
+### working set ~40 MB (inside L3 = 54 MB)
+           elements=2621440 (0 MB)
+    AoS 16B/particle :   1578.7 Melem/s   (  25.3 GB/s streamed)
+    SoA  4B/particle :   5934.0 Melem/s   (  23.7 GB/s streamed)
+    -> layout gain   :     3.76x  (bandwidth-limited regime)
+### working set ~400 MB (DRAM)
+           elements=26214400 (0 MB)
+    AoS 16B/particle :   1085.9 Melem/s   (  17.4 GB/s streamed)
+    SoA  4B/particle :   3701.9 Melem/s   (  14.8 GB/s streamed)
+    -> layout gain   :     3.41x  (bandwidth-limited regime)
+
+## PART 2: SIMD width vs numeric type, compute bound
+  L1-resident, n=16384 (0.1 MB per array)
+    int32      6.96 Gop/s
+    int64      6.21 Gop/s
+    float      6.96 Gop/s
+    double     6.97 Gop/s

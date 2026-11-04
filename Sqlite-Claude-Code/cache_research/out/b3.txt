@@ -1,0 +1,18 @@
+# b3_helper: working set 256 MB, 2 HT threads on 1 physical core
+
+A) dependent chase, 1 chain      :    187.4 ns/load  (MLP=1)
+B) 2 independent chains, 1 thread:     95.1 ns/load  (eff. 1.97x)
+B) 4 independent chains, 1 thread:     51.2 ns/load  (eff. 3.66x)
+B) 8 independent chains, 1 thread:     23.2 ns/load  (eff. 8.09x)
+C) 4 chains/thread x 2 threads  :     94.5 /     93.1 ns/load each (eff 2.00x of A)
+C) 8 chains/thread x 2 threads  :     44.7 /     43.5 ns/load each (eff 4.25x of A)
+
+D) main chases + P cycles payload, helper thread prefetching ahead
+   payload    no_helper_ns      helper_ns    delta
+   0                 195.0          215.1    0.91x
+   20                260.9          184.8    1.41x
+   100               218.9          184.2    1.19x
+   400               554.8          525.3    1.06x
+
+E) compute-bound main thread, helper spinning on the HT sibling
+   alone: 563.04 ms | with spinning sibling: 572.82 ms | penalty 1.7%

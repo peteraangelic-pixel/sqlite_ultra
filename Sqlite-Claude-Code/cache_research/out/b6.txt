@@ -1,0 +1,11 @@
+# b6_intrinsics: N=4096 elements, 20000 reps, L1 resident
+kernel                                  Gop/s  ops/cycle    lanes
+SSE2   int32 add                        24.85       9.56        4
+SSE    fp32 add                         25.11       9.66        4
+AVX2   int32 add                        46.08      17.72        8
+AVX2   fp32 FMA (2 flops)               53.36      20.52        8
+AVX2   fp64 FMA (2 flops)               26.91      10.35        4
+AVX-512 fp32 FMA (2 flops)              98.14      37.75       16
+
+# 'lanes' = elements per instruction. ops/cycle ~ lanes x ports.
+# These are pure ALU numbers with data already in L1.
