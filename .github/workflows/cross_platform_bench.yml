@@ -73,8 +73,11 @@ jobs:
         run: |
           echo "=== macOS / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock 1000000 | tee ob_stock.log
-          ./bench_ob_ultra 1000000 | tee ob_ultra.log
+          ./bench_ob_stock 1000000 > ob_stock.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_stock 1000000"; cat ob_stock.log; exit 1; }
+
+          ./bench_ob_ultra 1000000 > ob_ultra.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_ultra 1000000"; cat ob_ultra.log; exit 1; }
+          cat ob_stock.log; echo "--- ultra ---"; cat ob_ultra.log
+
           grep '^CHECK' ob_stock.log > ob_s.chk || true
           grep '^CHECK' ob_ultra.log > ob_u.chk || true
           test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
@@ -129,9 +132,11 @@ jobs:
 
       - name: "Install cross-compiler + QEMU"
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static
+          sudo apt-get -o Acquire::Retries=5 update -qq || sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static \
+          || sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu qemu-user-static
           aarch64-linux-gnu-gcc --version | head -1
         working-directory: .
 
@@ -159,8 +164,11 @@ jobs:
         run: |
           echo "=== ARM64 (QEMU static) / bench_orderby stock vs ultra (200k rows) ==="
           echo "--- stock ---"
-          qemu-aarch64-static ./bench_ob_stock_arm64 200000 | tee ob_stock.log
-          qemu-aarch64-static ./bench_ob_ultra_arm64 200000 | tee ob_ultra.log
+          qemu-aarch64-static ./bench_ob_stock_arm64 200000 > ob_stock.log 2>&1 || { echo "BENCH FAILED: qemu-aarch64-static ./bench_ob_stock_arm64 200000"; cat ob_stock.log; exit 1; }
+
+          qemu-aarch64-static ./bench_ob_ultra_arm64 200000 > ob_ultra.log 2>&1 || { echo "BENCH FAILED: qemu-aarch64-static ./bench_ob_ultra_arm64 200000"; cat ob_ultra.log; exit 1; }
+          cat ob_stock.log; echo "--- ultra ---"; cat ob_ultra.log
+
           grep '^CHECK' ob_stock.log > ob_s.chk || true
           grep '^CHECK' ob_ultra.log > ob_u.chk || true
           test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
@@ -247,8 +255,11 @@ jobs:
         run: |
           echo "=== Alpine/musl / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock_musl 1000000 | tee ob_stock.log
-          ./bench_ob_ultra_musl 1000000 | tee ob_ultra.log
+          ./bench_ob_stock_musl 1000000 > ob_stock.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_stock_musl 1000000"; cat ob_stock.log; exit 1; }
+
+          ./bench_ob_ultra_musl 1000000 > ob_ultra.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_ultra_musl 1000000"; cat ob_ultra.log; exit 1; }
+          cat ob_stock.log; echo "--- ultra ---"; cat ob_ultra.log
+
           grep '^CHECK' ob_stock.log > ob_s.chk || true
           grep '^CHECK' ob_ultra.log > ob_u.chk || true
           test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
@@ -337,8 +348,11 @@ jobs:
         run: |
           echo "=== Windows/MSYS2 / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock.exe 1000000 | tee ob_stock.log
-          ./bench_ob_ultra.exe 1000000 | tee ob_ultra.log
+          ./bench_ob_stock.exe 1000000 > ob_stock.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_stock.exe 1000000"; cat ob_stock.log; exit 1; }
+
+          ./bench_ob_ultra.exe 1000000 > ob_ultra.log 2>&1 || { echo "BENCH FAILED: ./bench_ob_ultra.exe 1000000"; cat ob_ultra.log; exit 1; }
+          cat ob_stock.log; echo "--- ultra ---"; cat ob_ultra.log
+
           grep '^CHECK' ob_stock.log > ob_s.chk || true
           grep '^CHECK' ob_ultra.log > ob_u.chk || true
           test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
