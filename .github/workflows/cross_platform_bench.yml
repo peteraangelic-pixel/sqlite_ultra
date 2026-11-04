@@ -90,6 +90,7 @@ jobs:
             echo "--- ultra ---"; cat ob_u.chk
             exit 1
           fi
+          echo "::notice::bench_orderby macOS N=1000000 stock: $(tr -d '\r' < ob_stock.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')| ultra: $(tr -d '\r' < ob_ultra.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')"
 
       - name: "Benchmark harness (3 runs)"
         run: |
@@ -190,6 +191,7 @@ jobs:
             echo "--- ultra ---"; cat ob_u.chk
             exit 1
           fi
+          echo "::notice::bench_orderby ARM64/QEMU N=200000 stock: $(tr -d '\r' < ob_stock.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')| ultra: $(tr -d '\r' < ob_ultra.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')"
 
       - name: "Build 500k database"
         run: |
@@ -285,6 +287,7 @@ jobs:
             echo "--- ultra ---"; cat ob_u.chk
             exit 1
           fi
+          echo "::notice::bench_orderby Alpine/musl N=1000000 stock: $(tr -d '\r' < ob_stock.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')| ultra: $(tr -d '\r' < ob_ultra.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')"
 
       - name: "Build 2M database"
         run: |
@@ -382,6 +385,7 @@ jobs:
             echo "--- ultra ---"; cat ob_u.chk
             exit 1
           fi
+          echo "::notice::bench_orderby Windows/MSYS2 N=1000000 stock: $(tr -d '\r' < ob_stock.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')| ultra: $(tr -d '\r' < ob_ultra.log | grep '^RESULT' | awk '{printf "%s=%s ",$2,$NF}')"
 
       - name: "Build 2M database"
         run: |
