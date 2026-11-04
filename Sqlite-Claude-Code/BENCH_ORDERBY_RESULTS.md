@@ -1,129 +1,126 @@
 # bench_orderby — speedtest1-style ORDER BY results
 
-> ## ⚠ KOREKTA 2026-11-04 — tabela poniżej jest WYCOFANA jako "patch vs upstream"
->
-> `Stock` w tym przebiegu **nie był stockiem**. Workflow budował dwa razy ten sam
-> zmodyfikowany `sqlite3.c`; różnica `-DULTRA_INT1_GATHER` wyłącza **wyłącznie** równoległy
-> gather, zostawiając predecode i fast sort. Zmierzone: taki "stock" jest **1.04–1.44×
-> szybszy od prawdziwej amalgamacji 3.53.3**, więc wszystkie ilorazy poniżej są policzone
-> względem zaniżonego baseline'u.
->
-> Dodatkowo bramka `md5 parity` w tym workflow hashowała **czas** (`stdout` harnessu),
-> a nie wyniki — czyli nie była żadnym dowodem poprawności.
->
-> Pomiar kontrolny z prawdziwym stockiem (`AUDIT_FIXES_2026-11-04.md` §3, 500k wierszy,
-> 2 vCPU, przebiegi przeplatane): **1.92× / 2.64× / 1.95× / 1.89×** dla 142 / 142b / 142c / 142d.
->
-> Liczby poniżej zostają jako zapis historyczny. Nowe, poprawne liczby wymagają ponownego
-> przebiegu CI z `stock_3533/sqlite3.c` (workflow już to robi; commit 2026-11-04).
+**Status: AKTUALNE (2026-11-04).** Liczby poniżej pochodzą z przebiegu CI, w którym:
+`stock` = **prawdziwa amalgamacja SQLite 3.53.3** (`stock_3533/sqlite3.c`, zero zmian ULTRA),
+a bramki poprawności porównują **wyniki**, nie czas.
 
+| element | wartość |
+|---|---|
+| workflow | `.github/workflows/cross_platform_bench.yml` |
+| commit | `70a99f9` (branch `arena/019f56b7-sqlite-ultra`) |
+| run | GitHub Actions `41827512651` — **4/4 platformy zielone** |
+| benchmark | `bench_orderby.c` — odpowiednik `speedtest1.c` testów 142 / 142b / 142c / 142d |
+| SQLite | 3.53.3, `-O3`, `bench_orderby` sam wypełnia tabelę (1M wierszy, deterministycznie) |
+| konfiguracja | `cache_size=-131072` (128 MB), `temp_store=MEMORY` |
+| bramka wartości | `--digest` — FNV-1a po wszystkich kolumnach wszystkich wierszy |
+| bramka kolejności | `CHECK` — FNV-1a po wierszach w kolejności kursora; stock vs ultra muszą być równe |
 
-
----
-
-**Date:** 2026-07-13. **Source:** GitHub Actions run #21, commit 4532e71.
-**Benchmark:** `bench_orderby.c` — mirrors SQLite `speedtest1.c` tests 142/142b/142c
-(test 300 removed, see note below).
-**SQLite:** 3.53.3, compiler flags: `-O3` (gcc/clang per platform).
-**"Stock" in this run** = `sqlite3.c` without `-DULTRA_INT1_GATHER` — *not* upstream stock.
-**Ultra** = `sqlite3.c` with `-DULTRA_INT1_GATHER` (predecode + gather-compaction).
-
-~~All 4 platforms passed simultaneously. md5 parity: OK on all platforms.~~
-Withdrawn: the CI md5 gate hashed elapsed time, not results — `AUDIT_FIXES_2026-11-04.md`.
+Test **300 (ORDER BY … LIMIT 10) został usunięty** — SQLite obsługuje go efemerycznym
+b-tree, nie `VdbeSorter`, więc fast path nigdy się nie włącza, a pojedynczy pomiar
+łapał resztki cache po poprzednich dużych sortowaniach. `speedtest1` test 145 pokrywa
+ten przypadek poprawnie (ratio 0.99).
 
 ---
 
-## Results
-
-> **Note on test 300 (ORDER BY a LIMIT 10):** This test was removed from
-> `bench_orderby.c` after discovering it produces misleading results.
-> SQLite uses an ephemeral b-tree (not VdbeSorter) for ORDER BY+LIMIT,
-> so the fast path never engages — parity is the correct outcome.
-> The single-run measurement was picking up CPU cache residue from the
-> preceding large sorts, producing a spurious apparent speedup on some
-> machines. Claude Code's speedtest1 run on WSL2 correctly showed
-> ratio 0.99 for test 145 (same scenario). Tables below reflect only
-> tests where the fast path actually fires.
-
-## Results (corrected — test 300 removed)
+## Wyniki (prawdziwy upstream 3.53.3 jako baseline)
 
 ### macOS Apple Silicon — ARM64 / Apple libc (1M rows)
 
 | test | stock | ultra | speedup |
 |---|---|---|---|
-| 142  ORDER BY a       (INT 1-key) | 0.428 s | 0.363 s | **1.18×** |
-| 142b ORDER BY a,b     (INT 2-key) | 0.555 s | 0.334 s | **1.66×** |
-| 142c ORDER BY c       (TEXT 1-key) | 0.595 s | 0.371 s | **1.60×** |
-| ~~300  ORDER BY a LIMIT 10~~ | ~~0.042 s~~ | ~~0.045 s~~ | ~~parity~~ | *removed — b-tree path, see note* |
-| 142d ORDER BY a,b,rowid (INT 3-key) | 0.461 s | 0.323 s | **1.43×** |
+| 142  ORDER BY a        (INT 1-key) | 0.359 s | 0.228 s | **1.57×** |
+| 142b ORDER BY a,b      (INT 2-key) | 0.399 s | 0.250 s | **1.60×** |
+| 142c ORDER BY c        (TEXT 1-key) | 0.542 s | 0.290 s | **1.87×** |
+| 142d ORDER BY a,b,rowid (INT 3-key) | 0.433 s | 0.262 s | **1.65×** |
 
 ### Alpine Linux / musl libc — IoT / router (1M rows)
 
 | test | stock | ultra | speedup |
 |---|---|---|---|
-| 142  ORDER BY a       (INT 1-key) | 0.393 s | 0.277 s | **1.42×** |
-| 142b ORDER BY a,b     (INT 2-key) | 0.412 s | 0.331 s | **1.24×** |
-| 142c ORDER BY c       (TEXT 1-key) | 0.443 s | 0.362 s | **1.22×** |
-| 300  ORDER BY a LIMIT 10 | 0.040 s | 0.039 s | ~1.0× |
-| 142d ORDER BY a,b,rowid (INT 3-key) | 0.438 s | 0.429 s | ~1.0× |
+| 142  ORDER BY a        (INT 1-key) | 0.581 s | 0.278 s | **2.09×** |
+| 142b ORDER BY a,b      (INT 2-key) | 0.573 s | 0.349 s | **1.64×** |
+| 142c ORDER BY c        (TEXT 1-key) | 0.853 s | 0.520 s | **1.64×** |
+| 142d ORDER BY a,b,rowid (INT 3-key) | 0.552 s | 0.414 s | **1.33×** |
 
 ### Windows / MSYS2-MinGW64 — msvcrt (1M rows)
 
 | test | stock | ultra | speedup |
 |---|---|---|---|
-| 142  ORDER BY a       (INT 1-key) | 0.523 s | 0.370 s | **1.41×** |
-| 142b ORDER BY a,b     (INT 2-key) | 0.626 s | 0.446 s | **1.40×** |
-| 142c ORDER BY c       (TEXT 1-key) | 0.627 s | 0.553 s | **1.13×** |
-| 300  ORDER BY a LIMIT 10 | 0.051 s | 0.050 s | ~1.0× |
-| 142d ORDER BY a,b,rowid (INT 3-key) | 0.590 s | 0.463 s | **1.27×** |
+| 142  ORDER BY a        (INT 1-key) | 0.521 s | 0.293 s | **1.78×** |
+| 142b ORDER BY a,b      (INT 2-key) | 0.580 s | 0.380 s | **1.53×** |
+| 142c ORDER BY c        (TEXT 1-key) | 0.768 s | 0.453 s | **1.70×** |
+| 142d ORDER BY a,b,rowid (INT 3-key) | 0.556 s | 0.379 s | **1.47×** |
 
-### Linux ARM64 / glibc — QEMU (Android/RPi-like) (200k rows)
-
-*Note: 200k rows used due to QEMU emulation overhead (~10× slower than native).*
+### Linux ARM64 / glibc — QEMU user-mode, 200k rows (emulacja, nie sprzęt)
 
 | test | stock | ultra | speedup |
 |---|---|---|---|
-| 142  ORDER BY a       (INT 1-key) | 0.526 s | 0.488 s | **1.08×** |
-| 142b ORDER BY a,b     (INT 2-key) | 0.802 s | 0.533 s | **1.50×** |
-| 142c ORDER BY c       (TEXT 1-key) | 0.652 s | 0.600 s | **1.09×** |
-| 300  ORDER BY a LIMIT 10 | 0.138 s | 0.116 s | **1.19×** |
-| 142d ORDER BY a,b,rowid (INT 3-key) | 0.664 s | 0.606 s | **1.10×** |
+| 142  ORDER BY a        (INT 1-key) | 0.686 s | 0.479 s | **1.43×** |
+| 142b ORDER BY a,b      (INT 2-key) | 0.764 s | 0.588 s | **1.30×** |
+| 142c ORDER BY c        (TEXT 1-key) | 0.903 s | 0.583 s | **1.55×** |
+| 142d ORDER BY a,b,rowid (INT 3-key) | 0.768 s | 0.617 s | **1.24×** |
+
+### Podsumowanie
+
+**Zakres: 1.24× – 2.09×, mediana ≈ 1.60×, na czterech platformach, bez regresji
+w żadnym z 16 pomiarów.** Bramki `--digest` i `CHECK` przeszły na wszystkich platformach,
+czyli wyjście stock i ultra jest identyczne co do wartości i co do kolejności.
 
 ---
 
-## Summary — best speedups per test across all platforms
+## Pomiar kontrolny: prawdziwy stock vs "stock" z poprzedniego CI
 
-| test | best speedup | platform |
-|---|---|---|
-| 142  ORDER BY a       (INT 1-key) | **1.42×** | Alpine Linux / musl |
-| 142b ORDER BY a,b     (INT 2-key) | **1.66×** | macOS Apple Silicon |
-| 142c ORDER BY c       (TEXT 1-key) | **1.60×** | macOS Apple Silicon |
-| 300  ORDER BY a LIMIT 10 | ~1.0× | (b-tree path, not sorter — expected) |
-| 142d ORDER BY a,b,rowid (INT 3-key) | **1.43×** | macOS Apple Silicon |
+Wcześniejszy workflow budował "stock" z **tego samego zmodyfikowanego `sqlite3.c`**,
+różniącego się tylko `-DULTRA_INT1_GATHER` — a to wyłącza **wyłącznie** równoległy gather.
+Predecode i fast sort działały w obu buildach.
+
+Trzy buildy z jednego drzewa, ten sam harness, przeplatane przebiegi (5×),
+500 000 wierszy, 2 vCPU (Debian):
+
+| test | stock (prawdziwy) | "stock" ze starego CI | ultra |
+|---|---|---|---|
+| 142  INT1 | 0.267 s | 0.186 s | 0.139 s |
+| 142b INT2 | 0.444 s | 0.428 s | 0.168 s |
+| 142c TEXT | 0.389 s | 0.274 s | 0.200 s |
+| 142d INT3 | 0.345 s | 0.300 s | 0.183 s |
+
+| relacja | 142 | 142b | 142c | 142d |
+|---|---|---|---|---|
+| ultra / **prawdziwy stock** | 1.92× | 2.64× | 1.95× | 1.89× |
+| ultra / "stock" ze starego CI | 1.34× | 2.55× | 1.37× | 1.64× |
+| "stock" CI / prawdziwy stock | **1.44×** | 1.04× | **1.42×** | 1.15× |
+
+Czyli stary baseline był **1.04–1.44× szybszy od prawdziwego stocka**, więc opublikowane
+wtedy ilorazy **zaniżały** zysk. To zgadza się z nowymi liczbami CI powyżej, które są
+wyższe niż stare na 12 z 16 pozycji.
 
 ---
 
-## Key observations
+## Historia (zapis, nie do cytowania)
 
-**1. Consistent improvement across all platforms and libc implementations.**
-The patch shows positive speedup on macOS/Apple libc, Alpine/musl, Windows/msvcrt,
-and Linux ARM64/glibc. No regressions on any platform.
+### 2026-07-13, run #21, commit `4532e71` — WYCOFANE
 
-**2. test 300 (LIMIT 10) — parity is correct behaviour.**
-`ORDER BY a LIMIT 10` does not use `VdbeSorter` — the planner uses an ephemeral
-b-tree instead. The fast path guard (`bUsePMA==0`, `nElem>=2000`) correctly does
-not engage. Stock ≈ ultra here is the expected and desired result.
+Baseline = `sqlite3.c` bez `-DULTRA_INT1_GATHER` (**nie** upstream). Bramka "md5 parity"
+hashowała czas, nie wyniki. Tabela zachowana wyłącznie jako zapis historyczny:
 
-**3. Apple Silicon (ARM64) shows the strongest gains: 1.60–1.66×.**
-This is the most prevalent platform for mobile SQLite usage (iOS/macOS apps).
-Apple libc + clang -O3 on M-series shows the predecode + gather-compaction
-advantage most clearly.
+| platforma | 142 | 142b | 142c | 142d |
+|---|---|---|---|---|
+| macOS ARM64 | 1.18× | 1.66× | 1.60× | 1.43× |
+| Alpine/musl | 1.42× | 1.24× | 1.22× | ~1.0× |
+| Windows/MSYS2 | 1.41× | 1.40× | 1.13× | 1.27× |
+| Linux ARM64/QEMU (200k) | 1.08× | 1.50× | 1.09× | 1.10× |
 
-**4. musl libc (Alpine) confirms the patch is not glibc-specific.**
-1.22–1.42× on Alpine/musl covers Docker containers, routers, embedded Linux
-(OpenWrt, Alpine-based NAS), and any system using musl as its C library.
+*(do starej tabeli wchodził też test 300, usunięty później — patrz nota na górze)*
 
-**5. Reproducible via official SQLite benchmark tooling.**
-`bench_orderby.c` mirrors the structure and test numbering of SQLite's own
-`speedtest1.c` (available at `sqlite/test/speedtest1.c`). Any maintainer can
-independently verify by compiling with the provided amalgamation.
+---
+
+## Jak to odtworzyć
+
+```sh
+cd Sqlite-Claude-Code
+./run_orderby_ab.sh 500000 5      # trzy warianty: prawdziwy stock / bez gather / ultra
+```
+
+Workflow robi to samo na czterech platformach i publikuje liczby jako adnotacje
+(`::notice::bench_orderby <platforma> …`), bo logi zadań są serwowane z magazynu
+blob, który nie zawsze jest osiągalny.

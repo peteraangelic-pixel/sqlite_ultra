@@ -165,12 +165,45 @@ Ilorazy:
 
 ---
 
+## 4b. Przebieg CI po naprawie (run 41827512651, commit 70a99f9)
+
+Wszystkie 4 platformy zielone, obie bramki przeszły. Baseline = **prawdziwa
+amalgamacja 3.53.3**:
+
+| platforma | 142 | 142b | 142c | 142d |
+|---|---|---|---|---|
+| macOS Apple Silicon, 1M | 1.57× | 1.60× | 1.87× | 1.65× |
+| Alpine / musl, 1M | 2.09× | 1.64× | 1.64× | 1.33× |
+| Windows / MSYS2, 1M | 1.78× | 1.53× | 1.70× | 1.47× |
+| Linux ARM64 / QEMU, 200k | 1.43× | 1.30× | 1.55× | 1.24× |
+
+**Zakres 1.24–2.09×, mediana ≈ 1.60×, żadnej regresji w 16 pomiarach.**
+Poprzednie, wycofane liczby (1.02–1.66×) były policzone względem builda bez gather.
+
+### Dwie usterki w samym CI, znalezione przy tej naprawie
+
+- **Windows: fałszywy ORDER PARITY FAIL.** Bramka używała `diff -u`, a `diffutils`
+  nie jest instalowany przez `msys2/setup-msys2` (tylko `bash coreutils`) → `diff`
+  kończył się kodem 127, więc identyczne sumy kontrolne raportowano jako rozbieżność.
+  Zamienione na czyste POSIX-owe porównanie napisów.
+- **ARM64: exit 100 z `apt-get`** zanim cokolwiek się zbudowało — środowiskowe.
+  `runs-on` przypięty do `ubuntu-24.04` (etykieta `ubuntu-latest` migruje do Ubuntu 26),
+  plus retry i `apt-cache policy` w logu.
+
+### Ograniczenie obserwowalności
+
+Logi zadań Actions są serwowane z `blob.core.windows.net`, do którego część środowisk
+nie ma dostępu — awaria kroku była przez to nierozpoznawalna. Dlatego CI publikuje teraz
+liczby i przyczyny awarii jako **adnotacje** (`::notice::` / `::error::`), czytelne przez API.
+
+---
+
 ## 5. Lista kontrolna przed publikacją na forum SQLite
 
-- [ ] CI zielone na 4 platformach z **prawdziwym** `stock_3533` — nowe liczby.
-- [ ] Uzupełnić `BENCH_ORDERBY_RESULTS.md` nowymi liczbami (albo usunąć tabelę i linkować do logów CI).
-- [ ] W `UPSTREAM_PITCH.md` zamienić "md5 over full result sets" na `--digest` + `CHECK`.
-- [ ] `RESULTS_SUMMARY.md` / `PLATFORM_BENCH_REPORT.md`: oznaczyć stare twierdzenia jako
+- [x] CI zielone na 4 platformach z **prawdziwym** `stock_3533` — nowe liczby w §4b.
+- [x] Uzupełnić `BENCH_ORDERBY_RESULTS.md` nowymi liczbami.
+- [x] W `UPSTREAM_PITCH.md` zamienić "md5 over full result sets" na `--digest` + `CHECK`.
+- [x] `RESULTS_SUMMARY.md` / `PLATFORM_BENCH_REPORT.md`: oznaczyć stare twierdzenia jako
       "vs non-gather build, wycofane".
 - [ ] Usunąć deweloperskie `ULTRA_TIMING` / `ULTRA_SORT_THREADS` / `ULTRA_SORT_MIN`
       albo zadeklarować wprost, że nie idą do upstreamu.
