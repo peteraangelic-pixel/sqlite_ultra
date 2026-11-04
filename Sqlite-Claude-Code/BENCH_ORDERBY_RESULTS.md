@@ -1,12 +1,35 @@
 # bench_orderby — speedtest1-style ORDER BY results
 
-**Date:** 2026-07-13. **Source:** GitHub Actions run #21, commit 4532e71.  
-**Benchmark:** `bench_orderby.c` — mirrors SQLite `speedtest1.c` tests 142/142b/142c/300.  
-**SQLite:** 3.53.3, compiler flags: `-O3` (gcc/clang per platform).  
-**Stock** = `sqlite3.c` without `-DULTRA_INT1_GATHER`.  
+> ## ⚠ KOREKTA 2026-11-04 — tabela poniżej jest WYCOFANA jako "patch vs upstream"
+>
+> `Stock` w tym przebiegu **nie był stockiem**. Workflow budował dwa razy ten sam
+> zmodyfikowany `sqlite3.c`; różnica `-DULTRA_INT1_GATHER` wyłącza **wyłącznie** równoległy
+> gather, zostawiając predecode i fast sort. Zmierzone: taki "stock" jest **1.04–1.44×
+> szybszy od prawdziwej amalgamacji 3.53.3**, więc wszystkie ilorazy poniżej są policzone
+> względem zaniżonego baseline'u.
+>
+> Dodatkowo bramka `md5 parity` w tym workflow hashowała **czas** (`stdout` harnessu),
+> a nie wyniki — czyli nie była żadnym dowodem poprawności.
+>
+> Pomiar kontrolny z prawdziwym stockiem (`AUDIT_FIXES_2026-11-04.md` §3, 500k wierszy,
+> 2 vCPU, przebiegi przeplatane): **1.92× / 2.64× / 1.95× / 1.89×** dla 142 / 142b / 142c / 142d.
+>
+> Liczby poniżej zostają jako zapis historyczny. Nowe, poprawne liczby wymagają ponownego
+> przebiegu CI z `stock_3533/sqlite3.c` (workflow już to robi; commit 2026-11-04).
+
+
+
+---
+
+**Date:** 2026-07-13. **Source:** GitHub Actions run #21, commit 4532e71.
+**Benchmark:** `bench_orderby.c` — mirrors SQLite `speedtest1.c` tests 142/142b/142c
+(test 300 removed, see note below).
+**SQLite:** 3.53.3, compiler flags: `-O3` (gcc/clang per platform).
+**"Stock" in this run** = `sqlite3.c` without `-DULTRA_INT1_GATHER` — *not* upstream stock.
 **Ultra** = `sqlite3.c` with `-DULTRA_INT1_GATHER` (predecode + gather-compaction).
 
-All 4 platforms passed simultaneously. md5 parity: OK on all platforms.
+~~All 4 platforms passed simultaneously. md5 parity: OK on all platforms.~~
+Withdrawn: the CI md5 gate hashed elapsed time, not results — `AUDIT_FIXES_2026-11-04.md`.
 
 ---
 

@@ -10,8 +10,11 @@ Architektura CPU pozostaje x86_64 — zmieniają się konfiguracje SQLite,
 optymalizacje kompilatora i ograniczenia wątkowe.
 
 Baza: 10M wierszy, deterministyczna. Tryb: in-memory (`cache_size=-4000000`,
-`temp_store=MEMORY`). Mediany z 3 biegów. md5 parity: OK we wszystkich
-wariantach.
+`temp_store=MEMORY`). Mediany z 3 biegów.
+
+> **Korekta 2026-11-04:** baseline w tej tabeli był buildem "bez gather" z tego samego
+> zmodyfikowanego `sqlite3.c`, nie prawdziwym stockiem, a bramka `md5` hashowała czas.
+> Traktować jako zapis historyczny; patrz `AUDIT_FIXES_2026-11-04.md`.
 
 ---
 

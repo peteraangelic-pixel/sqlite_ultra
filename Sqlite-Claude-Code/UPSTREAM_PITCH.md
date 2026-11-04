@@ -101,7 +101,9 @@ patch only reads them — it adds no new classification logic.
 | 3-key INTEGER | 13.02 s | 5.36 s **(2.4×)** | 5.41 s |
 | 1-key TEXT (BINARY) | 14.59 s | 5.59 s **(2.6×)** | 5.51 s |
 
-md5 over full result sets matches stock on all platforms, serial and threaded.
+Output parity is enforced by value digests (`--digest`: FNV-1a over every column of every
+row) and order digests (`CHECK`), not by comparing timings. See `AUDIT_FIXES_2026-11-04.md`
+for why the earlier cross-platform "md5 parity" gate was withdrawn.
 
 **What the 2-vCPU result tells us:** `threads=2` adds ±0.05 s over serial.
 The entire 2.3–2.6× on that machine comes from predecode + gather-compact
@@ -133,7 +135,7 @@ not change behaviour for any of these.
 
 ## Correctness
 
-- Output is **byte-identical** to stock (md5 over complete result sets) on
+- Output is **byte-identical** to stock (value digest over complete result sets) on
   a 23-case suite covering: NULLs, all-NULL keys, negative and boundary
   integers (i64 MIN/MAX, serial types 1–9), REAL and mixed-affinity keys,
   TEXT with heavy ties, DESC and mixed ASC/DESC combinations, NOCASE and

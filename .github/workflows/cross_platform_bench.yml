@@ -11,7 +11,14 @@ on:
 # ARM64: -static bo QEMU nie obsługuje dynamic linker ARM64.
 # Alpine: shell: bash jawnie (domyślny = ash, nie obsługuje ${EL#*:} itp.).
 # bench_orderby: speedtest1-style ORDER BY benchmark (testy 142/142b/142c/300).
-# Stock = sqlite3.c BEZ -DULTRA_INT1_GATHER.
+# Stock = PRAWDZIWA amalgamacja 3.53.3 z stock_3533/sqlite3.c (zero zmian ULTRA).
+# Poprzednia wersja budowala "stock" z tego samego zmodyfikowanego sqlite3.c,
+# tylko bez -DULTRA_INT1_GATHER; to wylaczalo WYLACZNIE rownolegly gather,
+# zostawiajac predecode i fast sort. To nie bylo "patch vs upstream".
+# Bramki poprawnosci: --digest (odcisk wartosci) i linie CHECK (kolejnosc).
+# NIE porownujemy czasu jako odcisku (dawny blad "md5 parity").
+# Budowanie bazy: --exec, bo sqlite3_prepare_v2 kompiluje tylko 1. polecenie.
+# Szczegoly: AUDIT_FIXES_2026-11-04.md
 
 jobs:
 
@@ -41,12 +48,12 @@ jobs:
         run: |
           cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 \
              -DSQLITE_TEMP_STORE=2 -I. \
-             sqlite3.c bench_harness.c -o sqlite3_stock -lpthread -lm
+             stock_3533/sqlite3.c bench_harness.c -o sqlite3_stock -lpthread -lm
           cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 \
              -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
              sqlite3.c bench_harness.c -o sqlite3_ultra -lpthread -lm
           cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -I. \
-             sqlite3.c bench_orderby.c -o bench_ob_stock -lpthread -lm
+             stock_3533/sqlite3.c bench_orderby.c -o bench_ob_stock -lpthread -lm
           cc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
              sqlite3.c bench_orderby.c -o bench_ob_ultra -lpthread -lm
           echo "stock: $(./sqlite3_stock :memory: '' 'SELECT sqlite_version();' 2>&1 | grep result)"
@@ -54,22 +61,28 @@ jobs:
 
       - name: "Build 2M database"
         run: |
-          ./sqlite3_stock bench.db \
+          ./sqlite3_stock --exec bench.db \
             "PRAGMA journal_mode=OFF;PRAGMA synchronous=OFF;PRAGMA cache_size=-2000000;" \
-            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT);
-             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000)
-             INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991,
-             printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;" \
-            "SELECT count(*) FROM t;" 2>&1 | tail -1
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991, printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;"
+          CNT=$(./sqlite3_stock bench.db "" "SELECT count(*) FROM t;" 2>&1 >/dev/null | sed -n 's/^result: //p')
+          [ "$CNT" = "2000000" ] || { echo "DB BUILD FAILED: count=[$CNT] expected 2000000"; exit 1; }
+          echo "database OK: $CNT rows"
           ls -lh bench.db
 
       - name: "bench_orderby — speedtest1-style (1M rows)"
         run: |
           echo "=== macOS / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock 1000000
-          echo "--- ultra ---"
-          ./bench_ob_ultra 1000000
+          ./bench_ob_stock 1000000 | tee ob_stock.log
+          ./bench_ob_ultra 1000000 | tee ob_ultra.log
+          grep '^CHECK' ob_stock.log > ob_s.chk || true
+          grep '^CHECK' ob_ultra.log > ob_u.chk || true
+          test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
+          if diff -u ob_s.chk ob_u.chk; then
+            echo "ORDER PARITY OK (macOS) - stock i ultra daja identycznie posortowane wyjscie"
+          else
+            echo "ORDER PARITY FAIL (macOS)"; exit 1
+          fi
 
       - name: "Benchmark harness (3 runs)"
         run: |
@@ -90,16 +103,18 @@ jobs:
             done
           done
 
-      - name: "md5 parity"
+      - name: "order digest parity"
         run: |
           CORES=$(sysctl -n hw.logicalcpu)
           BIG="PRAGMA cache_size=-2000000;PRAGMA temp_store=MEMORY;PRAGMA threads=${CORES};"
           for QL in INT2 TEXT; do
             [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
                                || Q="SELECT id,a,b,name FROM t ORDER BY name;"
-            MS=$(./sqlite3_stock bench.db "$BIG" "$Q" 2>/dev/null | md5)
-            MU=$(./sqlite3_ultra bench.db "$BIG" "$Q" 2>/dev/null | md5)
-            [ "$MS" = "$MU" ] && echo "OK $QL" || { echo "FAIL $QL"; exit 1; }
+            MS=$(./sqlite3_stock --digest bench.db "$BIG" "$Q")
+            MU=$(./sqlite3_ultra --digest bench.db "$BIG" "$Q")
+            [ -n "$MS" ] && [ -n "$MU" ] || { echo "empty digest $QL"; exit 1; }
+            [ "$MS" = "$MU" ] && echo "DIGEST PARITY OK $QL ($MS)" \
+              || { echo "DIGEST PARITY FAIL $QL"; echo "  stock: $MS"; echo "  ultra: $MU"; exit 1; }
           done
 
   # ── 2. Linux ARM64 / QEMU ────────────────────────────────────
@@ -125,14 +140,14 @@ jobs:
           aarch64-linux-gnu-gcc -O3 -static \
             -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
             -DSQLITE_TEMP_STORE=2 -I. \
-            sqlite3.c bench_harness.c -o sqlite3_stock_arm64 -lpthread -lm
+            stock_3533/sqlite3.c bench_harness.c -o sqlite3_stock_arm64 -lpthread -lm
           aarch64-linux-gnu-gcc -O3 -static \
             -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
             -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
             sqlite3.c bench_harness.c -o sqlite3_ultra_arm64 -lpthread -lm
           aarch64-linux-gnu-gcc -O3 -static \
             -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -I. \
-            sqlite3.c bench_orderby.c -o bench_ob_stock_arm64 -lpthread -lm
+            stock_3533/sqlite3.c bench_orderby.c -o bench_ob_stock_arm64 -lpthread -lm
           aarch64-linux-gnu-gcc -O3 -static \
             -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
             sqlite3.c bench_orderby.c -o bench_ob_ultra_arm64 -lpthread -lm
@@ -144,22 +159,28 @@ jobs:
         run: |
           echo "=== ARM64 (QEMU static) / bench_orderby stock vs ultra (200k rows) ==="
           echo "--- stock ---"
-          qemu-aarch64-static ./bench_ob_stock_arm64 200000
-          echo "--- ultra ---"
-          qemu-aarch64-static ./bench_ob_ultra_arm64 200000
+          qemu-aarch64-static ./bench_ob_stock_arm64 200000 | tee ob_stock.log
+          qemu-aarch64-static ./bench_ob_ultra_arm64 200000 | tee ob_ultra.log
+          grep '^CHECK' ob_stock.log > ob_s.chk || true
+          grep '^CHECK' ob_ultra.log > ob_u.chk || true
+          test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
+          if diff -u ob_s.chk ob_u.chk; then
+            echo "ORDER PARITY OK (ARM64/QEMU) - stock i ultra daja identycznie posortowane wyjscie"
+          else
+            echo "ORDER PARITY FAIL (ARM64/QEMU)"; exit 1
+          fi
 
       - name: "Build 500k database"
         run: |
-          qemu-aarch64-static ./sqlite3_stock_arm64 bench_arm64.db \
+          qemu-aarch64-static ./sqlite3_stock_arm64 --exec bench_arm64.db \
             "PRAGMA journal_mode=OFF;PRAGMA synchronous=OFF;" \
-            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT);
-             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<500000)
-             INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991,
-             printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;" \
-            "SELECT count(*) FROM t;" 2>&1 | tail -1
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<500000) INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991, printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;"
+          CNT=$(qemu-aarch64-static ./sqlite3_stock_arm64 bench_arm64.db "" "SELECT count(*) FROM t;" 2>&1 >/dev/null | sed -n 's/^result: //p')
+          [ "$CNT" = "500000" ] || { echo "DB BUILD FAILED: count=[$CNT] expected 500000"; exit 1; }
+          echo "database OK: $CNT rows"
           ls -lh bench_arm64.db
 
-      - name: "Benchmark + md5 ARM64"
+      - name: "Benchmark + order digest ARM64"
         run: |
           BIG="PRAGMA cache_size=-500000;PRAGMA temp_store=MEMORY;"
           echo "=== ARM64 (QEMU) / 500k rows ==="
@@ -176,11 +197,13 @@ jobs:
           for QL in INT2 TEXT; do
             [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
                                || Q="SELECT id,a,b,name FROM t ORDER BY name;"
-            MS=$(qemu-aarch64-static ./sqlite3_stock_arm64 bench_arm64.db \
-                 "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            MU=$(qemu-aarch64-static ./sqlite3_ultra_arm64 bench_arm64.db \
-                 "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            [ "$MS" = "$MU" ] && echo "md5 OK $QL" || { echo "md5 FAIL $QL"; exit 1; }
+            MS=$(qemu-aarch64-static ./sqlite3_stock_arm64 --digest \
+                 bench_arm64.db "$BIG" "$Q")
+            MU=$(qemu-aarch64-static ./sqlite3_ultra_arm64 --digest \
+                 bench_arm64.db "$BIG" "$Q")
+            [ -n "$MS" ] && [ -n "$MU" ] || { echo "empty digest $QL"; exit 1; }
+            [ "$MS" = "$MU" ] && echo "DIGEST PARITY OK $QL ($MS)" \
+              || { echo "DIGEST PARITY FAIL $QL"; echo "  stock: $MS"; echo "  ultra: $MU"; exit 1; }
           done
 
   # ── 3. Alpine / musl ─────────────────────────────────────────
@@ -209,12 +232,12 @@ jobs:
         run: |
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
               -DSQLITE_TEMP_STORE=2 -I. \
-              sqlite3.c bench_harness.c -o sqlite3_stock_musl -lpthread -lm
+              stock_3533/sqlite3.c bench_harness.c -o sqlite3_stock_musl -lpthread -lm
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=4 \
               -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
               sqlite3.c bench_harness.c -o sqlite3_ultra_musl -lpthread -lm
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -I. \
-              sqlite3.c bench_orderby.c -o bench_ob_stock_musl -lpthread -lm
+              stock_3533/sqlite3.c bench_orderby.c -o bench_ob_stock_musl -lpthread -lm
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
               sqlite3.c bench_orderby.c -o bench_ob_ultra_musl -lpthread -lm
           echo "stock musl: $(./sqlite3_stock_musl :memory: '' 'SELECT sqlite_version();' 2>&1 | grep result)"
@@ -224,22 +247,28 @@ jobs:
         run: |
           echo "=== Alpine/musl / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock_musl 1000000
-          echo "--- ultra ---"
-          ./bench_ob_ultra_musl 1000000
+          ./bench_ob_stock_musl 1000000 | tee ob_stock.log
+          ./bench_ob_ultra_musl 1000000 | tee ob_ultra.log
+          grep '^CHECK' ob_stock.log > ob_s.chk || true
+          grep '^CHECK' ob_ultra.log > ob_u.chk || true
+          test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
+          if diff -u ob_s.chk ob_u.chk; then
+            echo "ORDER PARITY OK (Alpine/musl) - stock i ultra daja identycznie posortowane wyjscie"
+          else
+            echo "ORDER PARITY FAIL (Alpine/musl)"; exit 1
+          fi
 
       - name: "Build 2M database"
         run: |
-          ./sqlite3_stock_musl bench_musl.db \
+          ./sqlite3_stock_musl --exec bench_musl.db \
             "PRAGMA journal_mode=OFF;PRAGMA synchronous=OFF;PRAGMA cache_size=-1000000;" \
-            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT);
-             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000)
-             INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991,
-             printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;" \
-            "SELECT count(*) FROM t;" 2>&1 | tail -1
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991, printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;"
+          CNT=$(./sqlite3_stock_musl bench_musl.db "" "SELECT count(*) FROM t;" 2>&1 >/dev/null | sed -n 's/^result: //p')
+          [ "$CNT" = "2000000" ] || { echo "DB BUILD FAILED: count=[$CNT] expected 2000000"; exit 1; }
+          echo "database OK: $CNT rows"
           ls -lh bench_musl.db
 
-      - name: "Benchmark + md5 musl (3 runs)"
+      - name: "Benchmark + order digest musl (3 runs)"
         run: |
           BIG="PRAGMA cache_size=-2000000;PRAGMA temp_store=MEMORY;"
           echo "=== Alpine / musl libc / 2M rows / 3 runs ==="
@@ -259,9 +288,11 @@ jobs:
           for QL in INT2 TEXT; do
             [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
                                || Q="SELECT id,a,b,name FROM t ORDER BY name;"
-            MS=$(./sqlite3_stock_musl bench_musl.db "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            MU=$(./sqlite3_ultra_musl bench_musl.db "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            [ "$MS" = "$MU" ] && echo "md5 OK $QL" || { echo "md5 FAIL $QL"; exit 1; }
+            MS=$(./sqlite3_stock_musl --digest bench_musl.db "$BIG" "$Q")
+            MU=$(./sqlite3_ultra_musl --digest bench_musl.db "$BIG" "$Q")
+            [ -n "$MS" ] && [ -n "$MU" ] || { echo "empty digest $QL"; exit 1; }
+            [ "$MS" = "$MU" ] && echo "DIGEST PARITY OK $QL ($MS)" \
+              || { echo "DIGEST PARITY FAIL $QL"; echo "  stock: $MS"; echo "  ultra: $MU"; exit 1; }
           done
 
   # ── 4. Windows / MSYS2 ───────────────────────────────────────
@@ -287,14 +318,14 @@ jobs:
         run: |
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 \
               -DSQLITE_TEMP_STORE=2 -I. \
-              sqlite3.c bench_harness.c -o sqlite3_stock.exe \
+              stock_3533/sqlite3.c bench_harness.c -o sqlite3_stock.exe \
               -lpthread -lws2_32 -ladvapi32 -lbcrypt
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_MAX_WORKER_THREADS=8 \
               -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
               sqlite3.c bench_harness.c -o sqlite3_ultra.exe \
               -lpthread -lws2_32 -ladvapi32 -lbcrypt
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -I. \
-              sqlite3.c bench_orderby.c -o bench_ob_stock.exe \
+              stock_3533/sqlite3.c bench_orderby.c -o bench_ob_stock.exe \
               -lpthread -lws2_32 -ladvapi32 -lbcrypt
           gcc -O3 -DSQLITE_THREADSAFE=1 -DSQLITE_TEMP_STORE=2 -DULTRA_INT1_GATHER -I. \
               sqlite3.c bench_orderby.c -o bench_ob_ultra.exe \
@@ -306,21 +337,27 @@ jobs:
         run: |
           echo "=== Windows/MSYS2 / bench_orderby stock vs ultra (1M rows) ==="
           echo "--- stock ---"
-          ./bench_ob_stock.exe 1000000
-          echo "--- ultra ---"
-          ./bench_ob_ultra.exe 1000000
+          ./bench_ob_stock.exe 1000000 | tee ob_stock.log
+          ./bench_ob_ultra.exe 1000000 | tee ob_ultra.log
+          grep '^CHECK' ob_stock.log > ob_s.chk || true
+          grep '^CHECK' ob_ultra.log > ob_u.chk || true
+          test -s ob_s.chk || { echo "no CHECK lines from stock build"; exit 1; }
+          if diff -u ob_s.chk ob_u.chk; then
+            echo "ORDER PARITY OK (Windows/MSYS2) - stock i ultra daja identycznie posortowane wyjscie"
+          else
+            echo "ORDER PARITY FAIL (Windows/MSYS2)"; exit 1
+          fi
 
       - name: "Build 2M database"
         run: |
-          ./sqlite3_stock.exe bench.db \
+          ./sqlite3_stock.exe --exec bench.db \
             "PRAGMA journal_mode=OFF;PRAGMA synchronous=OFF;PRAGMA cache_size=-1000000;" \
-            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT);
-             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000)
-             INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991,
-             printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;" \
-            "SELECT count(*) FROM t;" 2>&1 | tail -1
+            "CREATE TABLE t(id INTEGER PRIMARY KEY,a INTEGER,b INTEGER,name TEXT); WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<2000000) INSERT INTO t SELECT x,(x*2654435761)%1000000000,(x*48271)%99991, printf('%08x-%012d-pp',(x*2654435761)&268435455,(x*40503)%999999937) FROM c;"
+          CNT=$(./sqlite3_stock.exe bench.db "" "SELECT count(*) FROM t;" 2>&1 >/dev/null | sed -n 's/^result: //p')
+          [ "$CNT" = "2000000" ] || { echo "DB BUILD FAILED: count=[$CNT] expected 2000000"; exit 1; }
+          echo "database OK: $CNT rows"
 
-      - name: "Benchmark + md5 Windows (3 runs)"
+      - name: "Benchmark + order digest Windows (3 runs)"
         run: |
           BIG="PRAGMA cache_size=-2000000;PRAGMA temp_store=MEMORY;"
           echo "=== Windows / MSYS2-MinGW64 / 2M rows / 3 runs ==="
@@ -340,7 +377,9 @@ jobs:
           for QL in INT2 TEXT; do
             [ "$QL" = "INT2" ] && Q="SELECT id,a,b,name FROM t ORDER BY a,b;" \
                                || Q="SELECT id,a,b,name FROM t ORDER BY name;"
-            MS=$(./sqlite3_stock.exe bench.db "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            MU=$(./sqlite3_ultra.exe bench.db "$BIG" "$Q" 2>/dev/null | md5sum | cut -d' ' -f1)
-            [ "$MS" = "$MU" ] && echo "md5 OK $QL ($MS)" || { echo "md5 FAIL $QL"; exit 1; }
+            MS=$(./sqlite3_stock.exe --digest bench.db "$BIG" "$Q")
+            MU=$(./sqlite3_ultra.exe --digest bench.db "$BIG" "$Q")
+            [ -n "$MS" ] && [ -n "$MU" ] || { echo "empty digest $QL"; exit 1; }
+            [ "$MS" = "$MU" ] && echo "DIGEST PARITY OK $QL ($MS)" \
+              || { echo "DIGEST PARITY FAIL $QL"; echo "  stock: $MS"; echo "  ultra: $MU"; exit 1; }
           done

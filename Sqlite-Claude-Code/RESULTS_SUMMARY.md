@@ -13,7 +13,10 @@ Szczegółowe raporty: `PARSORT_PROTO_REPORT.md`, `LINUX_BENCH_REPORT.md`,
 - Baza: **10M wierszy**, deterministyczna (bez `random()`), identyczna na wszystkich platformach
 - Tryb: **in-memory** (`PRAGMA cache_size=-4000000; PRAGMA temp_store=MEMORY`)
 - Metryka: mediana czasu wall-clock, COUNT(*) wrapping (bez kosztu drukowania)
-- md5 parity: **OK** na wszystkich platformach i wszystkich workloadach
+- Parity: **OK**, ale uwaga — bramka `md5 parity` w CI do 2026-11-04 hashowała czas,
+  nie wyniki (patrz `AUDIT_FIXES_2026-11-04.md`). Zastąpiona przez `--digest` (odcisk
+  wartości) i `CHECK` (odcisk kolejności). Lokalne bramki `run_tests.sh`/`stress_gather.sh`
+  zawsze porównywały prawdziwe pliki wyjściowe i pozostają w mocy.
 
 ---
 
@@ -92,7 +95,7 @@ zależności, na nowszej wersji SQLite.
 
 | test | wynik |
 |---|---|
-| md5 parity (23 scenariusze) | **23/23 PASS** — byte-identical vs stock |
+| md5 parity (23 scenariusze, `run_tests.sh`, prawdziwe pliki wyjściowe) | **23/23 PASS** — byte-identical vs stock |
 | ASAN + UBSan (24 scenariusze) | **24/24 PASS** — zero błędów pamięci / UB |
 | threadtest (8 wątków × 30k × 20 iter) | **PASS** — 0 checksum mismatches |
 | veryquick.test ~306k testów × 2 tryby | **0 regresji** vs stock 3.53.3 |

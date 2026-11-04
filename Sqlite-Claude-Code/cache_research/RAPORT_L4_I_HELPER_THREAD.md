@@ -417,3 +417,77 @@ nie 200%.
 | `b5_simd.c` | AoS vs SoA (przepustowość elementów) |
 | `b6_intrinsics.c` | szerokość SIMD × typ, czyste ALU w L1 |
 | `run_all.sh` | odtwarza wszystko |
+
+---
+
+## 11. Niezależne potwierdzenie: `codex/locality-lab-20261104` (Windows, Ryzen 9 5950X)
+
+To laboratorium powstało równolegle, niezależnie, na innym systemie i innym sprzęcie
+(Windows, Ryzen 9 5950X, 16 rdzeni fizycznych, 2× 32 MiB L3). Metodologia jest **ostrzejsza**
+niż moja: 128-bajtowe rekordy, 32 B użytecznego ładunku, Q16.16 + fp32 + fp64,
+5 przebiegów z różnymi ziarnami, blokada kolejności SMT-topologią, bufor wypychający cache
+96 MiB przed każdą metodą, rozdzielone fazy `pack`/`compute`, model progu opłacalności.
+
+### 11.1 Prefetch — odpowiedź na pytanie „czy to połączyć z prefetch?"
+
+Ich metoda `prefetch` = *direct random + software prefetch 24 rekordy w przód*.
+Zero kopiowania, zero dodatkowych rdzeni, zero dodatkowej pamięci.
+
+| metoda (fp32 AVX, 1 przebieg) | czas | vs direct |
+|---|---|---|
+| direct (losowy dostęp) | 89.73 ms | 1.00× |
+| **prefetch (24 rekordy w przód)** | **50.33 ms** | **1.77×** |
+| pack (kopiuj 32 z 128 B, potem licz) | 77.90 ms | **1.17×** |
+| gather_full (kopiuj całe 128 B) | 199.41 ms | **0.45×** ← katastrofa |
+| linear (dane już w kolejności fizycznej) | 30.81 ms | 2.91× |
+| packed_only (BEZ fazy przygotowania) | 10.49 ms | 8.40× ← **liczba-widmo** |
+
+Dla jądra `q16_scalar` efekt jest jeszcze większy: **direct 515.14 → prefetch 91.89 = 5.66×**,
+przy `linear` = 51.80 ms (9.36×). Czyli prefetch **przechwytuje 60–80% zysku**
+z „idealnego układu", nie kopiując ani jednego bajtu.
+
+### 11.2 Trzy potwierdzenia moich wyników
+
+1. **`pack` przy jednym przebiegu = 1.17×.** Ja dostałem 1.18× (b2, 10M wierszy).
+   Dwie różne maszyny, dwa systemy, dwa różne harnessy — **ta sama liczba.**
+   To znaczy, że „samo przestawienie danych" jest warte ~1.2×, nie 2–3×.
+2. **`gather_full` przy jednym przebiegu = 0.45×** (89.73 → 199.41 ms).
+   Ja dostałem 0.62–0.68× w b2 część 2. Kierunek i rząd wielkości zgodne:
+   **kopiowanie całych rekordów w ramach jednorazowego przejścia niszczy wydajność.**
+3. **`packed_only` = 8.40×** — i jest to liczba, której **nie wolno** cytować.
+   Wyłącza fazę przygotowania, czyli mierzy dokładnie to, co pominąłem w b2 część 2 (R=8 → 4.54×).
+
+### 11.3 Gdzie ich pomiary są lepsze od moich
+
+- **Helper thread: 109 ms → 64 ms (1.7×)** po dodaniu jednego *fizycznego* rdzenia
+  (ich `tiled` vs `pipeline_1` przy 8 przebiegach). U mnie helper dał ~10%,
+  bo w VM miałem 2 wątki HT na **jednym** rdzeniu. Ich wynik jest bardziej miarodajny
+  dla „czy dedykowany rdzeń pomaga": **pomaga, gdy robi niezależną pracę (pipeline),
+  nie gdy tylko prefetchuje za kogoś (u mnie +10%).**
+  Nadal: 1.7× dotyczy pracy już zoptymalizowanej przez układ, nie całego programu.
+- **`direct_2` / `direct_3`** jako kontrola: przy jednym przebiegu **2.17–2.82×**
+  od samego użycia dwóch/trzech rdzeni na tym samym kernelu. Czyli większość tego,
+  co wygląda jak „zysk z lokalności", to zwykły paralelizm — i trzeba go odjąć
+  przed ogłoszeniem sukcesu. To jest różnica między rzetelnym pomiarem a marketingiem.
+
+### 11.4 Co z tego wynika dla Twojego pomysłu
+
+Zmierzone niezależnie, na dwóch systemach:
+
+| dźwignia | zysk | koszt |
+|---|---|---|
+| **software prefetch** | **1.77–5.66×** (jeden przebieg) | 0 B pamięci, 0 rdzeni, 0 kopii |
+| tiling (ta sama tablica, kawałkami) | 1.38–1.90× | 0 dodatkowej pamięci |
+| pack 32/128 B | 1.17× (1 przebieg) / 5.00–9.03× (8 przebiegów) | kopia + RAM |
+| gather_full (całe rekordy) | **0.45×** (1 przebieg) | kopia + RAM, **szkodzi** |
+| pipeline z helperem | 1.7× ponad już ułożony kod | rdzeń + RAM + synchronizacja |
+| 2–3 rdzenie na tym samym kernelu | 2.17–2.82× | rdzenie |
+
+**Wniosek: prefetch jest pierwszą i najtańszą dźwignią, i to ona powinna być
+domyślnym wariantem w każdym adapterze — przed pakowaniem, przed helperami,
+przed jakimkolwiek „L4".** Układanie danych ma sens dopiero wtedy, gdy prefetch
+nie wystarcza, czyli gdy ten sam wzorzec jest odwiedzany wielokrotnie (R ≥ 2–4).
+
+To dokładnie odpowiada modelowi progu z ich README:
+`Tpack + R·Tcontiguous < R·Trandom` — prefetch obniża `Trandom` **bez** płacenia `Tpack`,
+więc wygrywa przy każdym R, dopóki nie wyczerpie przepustowości pamięci.
