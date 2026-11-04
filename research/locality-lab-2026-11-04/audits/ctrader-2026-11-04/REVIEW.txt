@@ -1,0 +1,223 @@
+WERYFIKACJA AUDYTOW SQLITE Z REPO Ctrader
+Data: 2026-11-04
+
+WYNIK
+
+Sprawdzono raporty, osiem wpisow SQ01-SQ08, zachowane zrodla i dowody.
+Sa wartosciowe: lacza mechanizmy optymalizacji z ograniczeniami pomiarow.
+Trzy opisane usterki warsztatu benchmarkowego maja konkretne pokrycie
+w kodzie i zapisanych stdout/stderr. Dotycza Arena b875f0296bbbd7dade0897b29b0230466bbe338a,
+nie automatycznie kazdej wersji SQLite Ultra ani kazdego starszego wyniku.
+
+ZAKRES TEJ WERYFIKACJI
+
+- GitHub Ctrader: metadane, galezie, docs/ i knowledge/, odczyt raportu
+  transferu SQLite oraz rejestru aktualnosci z main.
+- Lokalnie: te raporty, audyt folderow, PERELKI, manifest, dwa zachowane
+  harnessy C, workflow, protokol pomiarowy, testy i dowody poprzednich sond.
+- Policzone strukturalnie: 171 wpisow manifestu, 41 identyfikatorow perelek.
+  Nie wykonywano ponownej kontroli hashy wszystkich 171 zachowanych plikow.
+- Sprawdzono SHA-256 dwoch harnessow i patcha z odpowiednimi dowodami.
+- Nowe wykonanie: 7 malych testow czystego modulu benchmark_protocol.py.
+  Bez danych tradingowych, SQLite, sieci, testow strategii i all.test.
+- Ponowna kontrola strukturalna 3395 wczesniejszych prob Locality Lab.
+- Nie powtarzano trzech sond C, duzych benchmarkow ani milionowych testow.
+  Odczyt ich dowodow nie jest nowym wlasnym wykonaniem tych eksperymentow.
+- Nie zmieniano Ctrader, SQLite, galezi ani remote; niczego nie publikowano.
+
+1. OSMIORO WARTOSCIOWYCH USTALEN: SQ01-SQ08
+
+SQ01: predecode i ciagly uklad.
+  Dekodowac raz, potem pracowac na zwartej reprezentacji. Gather ma uzasadnienie
+  przy znanym porzadku konsumpcji. Nie utozsamiac z rezerwowaniem RAM jako L4.
+
+SQ02: jawna semantyka fast path i zachowanie ownership.
+  Znany format i typy, stan pierwotny nienaruszony przed commit, odmowa przy
+  braku wsparcia i fallback. Test ma potwierdzac tez faktycznie wybrana sciezke.
+  Dla adaptacyjnego programu najpierw test legalnosci, dopiero oplacalnosci.
+
+SQ03: profilowanie calego przeplywu i limit Amdahla.
+  Nie tylko czas sort, ale przygotowanie, dekodowanie, alokacje, gather,
+  odczyt, synchronizacja i zapis wynikow. Nie optymalizowac malego fragmentu
+  na podstawie samego duzego mnoznika przyspieszenia tego fragmentu.
+
+SQ04: przeplatany i ZROWNOWAZONY protokol.
+  Kazdy backend na kazdej pozycji tyle samo razy, bloki odwracane,
+  walidowany warm-up i kazda odpowiedz, zachowane wszystkie probki.
+  Oddzielac mediane sparowanych ilorazow od ilorazu median.
+  balanced_orders/paired_benchmark jest rzeczywistym kodem do ponownego uzycia.
+
+SQ05: deterministyczna rownoleglosc.
+  Prefix sums wyznaczaja rozlaczne zakresy zapisu. Merge respektuje remisy.
+  Nie przenosic dowolnie kolejnosci zdarzen/przejsc, jezeli jest obserwowalna.
+
+SQ06: wspolny budzet watkow i progi.
+  Minimum porcji pracy, wariant serialny, ograniczenie calego procesu.
+  Zwiekszanie zajecia CPU nie oznacza nizszego czasu odpowiedzi.
+
+SQ07: zaufanie do bramki musi byc testowane kontrprzykladami.
+  Baseline to faktyczny upstream, digest obejmuje rzeczywisty wynik,
+  a blad musi powodowac niezerowy exit/brak publikacji wyniku.
+  Dobry test negatywny jest cenniejszy niz kolejna etykieta PASS.
+
+SQ08: prototyp -> profil -> maly kernel -> parytet -> integracja.
+  Jezyk nie jest uzasadnieniem portu. Zachowac znana semantyke i mierzyc
+  calosc. Nie przenosic milionow linii ani wszystkich historycznych wariantow.
+
+Te wpisy to osiem metod/wzorcow, nie osiem nowych uniwersalnych algorytmow CPU.
+Zrodlo: knowledge/PERELKI.md:75-89. SQ04 i czesc SQ07 wdrozono w cTrader;
+pozostale sa referencjami do adaptacji, nie automatycznie aktywnym kodem.
+
+2. TRZY BLEDY HARNESSU: WERYFIKACJA DOWODOW
+
+A. Zmodyfikowany "stock"
+  cross_platform_bench.yml kompiluje dwa razy ten sam zmieniony sqlite3.c.
+  Roznica ULTRA_INT1_GATHER wylacza gather, nie predecode/sort.
+  Zapisana sonda 2048 rekordow: no-gather emituje [ultraC] int1 ... relink=.
+  Wniosek: to kontrola gather vs relink, nie pelny patch vs upstream.
+  Nie uniewaznia starszych testow z osobnym, rzeczywistym stockiem.
+
+B. Hash czasu zamiast danych
+  bench_harness.c wypisuje na stdout %.3f czasu. Wyniki diagnostyczne
+  czesciowo trafiaja na stderr. Workflow odrzuca stderr i haszuje stdout.
+  W evidence.json:
+    SELECT 1 -> stdout "0.000\n", stderr "result: 1 ..."
+    SELECT 2 -> stdout "0.000\n", stderr "result: 2 ..."
+    oba MD5 = fe6d69cd30fbdce7fbf67afbb4ba55b4.
+  To zly strumien wejsciowy do hasha, NIE kolizja MD5.
+  Sama zamiana MD5 na SHA256 nie naprawia testu. Sam stderr tez nie jest
+  pelna serializacja rekordow. Potrzebny osobny, kompletny strumien wynikow.
+
+C. Sukces mimo blednego SQL
+  bench_orderby.c:33 run_test zwraca void. Blad prepare konczy tylko funkcje,
+  main kontynuuje i oddaje 0. Petla step nie weryfikuje koncowego SQLITE_DONE.
+  Sonda z nieistniejaca tabela: prepare error na stderr, pozostale testy
+  wykonane, exit 0. Blad prepare jest odtworzony w zachowanym dowodzie;
+  brak kontroli bledu step wynika dodatkowo z inspekcji zrodla.
+
+Dowod: knowledge/snapshots/2026-11-02/evidence/sqlite_ultra_2026-11-02/
+  harness_probes/evidence.json
+Reproduktor: tools/audit_sqlite_ultra_harness.py.
+
+SHA-256 zachowanych plikow zgodne z evidence.json:
+  bench_harness.c:
+    dcb07dece34271bb31cf2f1f0d5a6fe4e9ba1d684b9adf4d8373767344f15d88
+  bench_orderby.c:
+    9aca03f6c6bdb18173239dbe96f2410e91e5cf213a90efb1f2c5aa4e8aea1537
+
+Dodatkowa slaba bramka potwierdzona inspekcja, bez nowej sondy C:
+  bench_harness.c:55 ignoruje rc sqlite3_exec dla PRAGMA/setup. Wypisuje
+  errmsg i kontynuuje. Nieudane przygotowanie srodowiska moze wiec nie
+  przerwac pomiaru, jesli pozniejsze zapytanie nadal da sie wykonac.
+
+Sprawdzono tez podejrzenie dot. EXCEPT i duplikatow w stress_gather.sh.
+  Sam EXCEPT nie sprawdza krotnosci, ale TEN checker porownuje
+  GROUP BY a,b,c wraz z count(*) w obie strony. Nie uznano go za nowy blad.
+  To dobry wzorzec: weryfikowac rzeczywista implementacje, nie sam komentarz.
+
+3. GRANICE WYNIKOW I LOKALNY SUBMISSION
+
+Raporty opisuja okolo 2-3.5x na wybranych duzych sortach.
+Raport speedtest1: 77.10 s stock vs 77.18 s Ultra, praktycznie neutralny.
+To wyniki historycznych raportow, nie nowe pomiary tej sesji. Neutralnosc
+testu ogolnego nie jest dowodem braku wszystkich mozliwych regresji.
+
+Sa oddzielne linie: default correctness-predecode, C-port/release,
+Arena b875f02 i lokalny c-port-submission e966c4e. Nie laczyc ich walidacji
+w jeden rzekomy wynik dla dowolnej binarki. Raporty datowane sa historyczne;
+knowledge/AKTUALNOSC.md rozstrzyga obecna interpretacje.
+
+Submission ma czysty patch. Zapisany patch_evidence.json mowi o dry-run,
+aplikacji do osobnej kopii stocka i zgodnosci kodu po normalizacji CRLF/LF.
+W tej sesji potwierdzono hash zachowanego patcha:
+  90a876ade590f6aa62b667bd7518f48efe82a26132b1503f6655b8f5c4ce8b32
+Nie aplikowano go ponownie. Jest to dowod pochodzenia/odtwarzalnosci,
+nie samodzielny dowod poprawnosci ani szybkosci.
+
+Pozniejszy lokalny draft opisuje swiezy stockowy Linux testrunner-all.
+Pelnych surowych logow tych konkretnych biegow w audycie nie odnaleziono.
+Nie zamieniamy odczytu draftu na wlasne "miliony testow PASS".
+
+4. WLASNY MALY TEST PRZYDATNEGO PROTOKOLU
+
+Przejrzano components/benchmark_protocol.py: biblioteka standardowa,
+bez danych strategii i operacji sieciowych. Uruchomiono tylko ten modul,
+po kontroli SHA256, ze wylaczonym zapisem bytecode.
+
+check_protocol.py: 7/7 PASS:
+  rowne pozycje 2/3/4/9 backendow, powtarzalnosc seeda,
+  odrzucanie zlego harmonogramu, sprawdzenie kazdego wyniku i warm-up,
+  blad po udanym warm-up, zerowy czas, brak zadeklarowanego baseline'u.
+
+SHA256 testowanego modulu:
+  cb577d77df84729b8d25b6ad82528ce65582c46c6a989e61824a227e17b3cc32
+
+Test nie dowodzi poprawnosci calego cTradera ani nie odtwarza jego pomiarow.
+Modul wymaga, by caller zapewnil wspolne dane, faktyczne warianty backendow,
+tozsamosc artefaktow i poprawny validator. Sam harmonogram tego nie gwarantuje.
+
+Reprodukcja z katalogu sqlite super:
+  <python> -B locality-lab/audits/ctrader-2026-11-04/check_protocol.py
+    --source "C:\Users\Vizua\Desktop\Projekty CC\cTrader\components\benchmark_protocol.py"
+    --sha256 cb577d77df84729b8d25b6ad82528ce65582c46c6a989e61824a227e17b3cc32
+
+5. CZY DOTYCZY TO NASZEGO LOCALITY LAB?
+
+Trzy wskazane bledy nie wystepuja w tej samej postaci: lab nie uzywa tych
+harnessow SQL, nie nazywa wariantu bez gather upstreamem SQLite i nie
+porownuje hashy wydrukowanych czasow. Weryfikuje wynik arytmetyki oraz,
+w rozgrzewce nowszej wersji, kazda kopie w oczekiwanej kolejnosci.
+Blad walidacji daje niezerowy exit, ktory runner sprawdza.
+
+Nowa kontrola istniejacych CSV:
+  full-2026-11-04:     2155 wierszy
+  controls-2026-11-04: 1240 wierszy
+  Razem 3395. Brak NaN/Inf w czasach/checksum, brak valid!=1,
+  brak powtorzonych kluczy prob i grup z liczba prob inna niz 5.
+To kontrola integralnosci zapisow, NIE nowy pomiar szybkosci.
+
+Jednak mamy realne ograniczenia:
+- Losowe permutacje metod NIE gwarantuja rownej pozycji kazdego wariantu.
+  Dla glosnego przypadku 1 GiB / 8 przejsc / stage 2 MiB pozycje direct
+  wynosily 6,2,2,5,8, a pipeline_1: 7,3,1,9,7. To nie zbalansowany ABBA.
+  Randomizacja jest poprawnym narzedziem, ale przy 5 probach moze pozostac
+  nierownowaga. Nie mozna twierdzic, ze test byl zbalansowany.
+- Kolejne przejscia dotyczyly identycznej arytmetyki na niezmiennych danych.
+  12.4x mierzy sprzyjajacy syntetyczny workload, nie cale aplikacje/Windows.
+- Globalna suma z tolerancja nie jest testem dowolnego programu ze stanem.
+- Raw CSV nie ma w kazdym przebiegu osobnego, automatycznego manifestu
+  powiazania z hashem EXE; czesc pochodzenia jest w raporcie/plikach wersji.
+- summarize.ps1 ufa valid i nie ma jeszcze twardych wymagan kompletnosci,
+  unikalnosci i skonczonosci, ktore teraz sprawdzono osobno.
+
+6. CO PRZENIESC DO NASTEPNEJ WERSJI
+
+P0: fail-closed validator: oczekiwane case/method/seed, pelne grupy,
+    poprawny wynik, poprawne koncowe statusy i brak NaN/Inf/duplikatow.
+P0: osobne kanaly: dane wyniku, metryki i diagnostyka. Testy z celowo
+    zepsutym wynikiem oraz bledem po udanym warm-up.
+P1: zrownowazone sparowane rundy; liczba rund adekwatna do liczby metod.
+    Osobno stale dane dla kontroli driftu i wiele seedow dla rozkladow danych.
+P1: automatyczny manifest EXE/source/flags/CPU/OS/parametrow i wszystkich prob.
+P1: wariant "nic nie zmieniaj" i koszt profilowania/wyboru/prepare/writeback
+    w ocenie adaptacyjnego kontrolera; osobne p95/p99 i pamiec/CPU.
+P1: rzeczywisty workload i rozne operacje w kolejnych przejsciach.
+
+W tej turze NIE zmieniono schedulera, kernela ani starych wynikow Locality Lab.
+Dodano tylko ten raport i test protokolu. Dane historyczne pozostaly zachowane.
+
+ZRODLA GLOWNE
+
+https://github.com/peteraangelic-pixel/Ctrader/blob/main/docs/TRANSFER_SQLITE_ULTRA_2026-11-02.md
+https://github.com/peteraangelic-pixel/Ctrader/blob/main/docs/AUDYT_FOLDEROW_LOKALNYCH_2026-11-02.md
+https://github.com/peteraangelic-pixel/Ctrader/blob/main/knowledge/AKTUALNOSC.md
+https://github.com/peteraangelic-pixel/Ctrader/blob/main/knowledge/PERELKI.md
+https://github.com/peteraangelic-pixel/Ctrader/blob/main/components/benchmark_protocol.py
+
+Lokalne odpowiedniki:
+  C:\Users\Vizua\Desktop\Projekty CC\cTrader\docs
+  C:\Users\Vizua\Desktop\Projekty CC\cTrader\knowledge
+
+WNIOSEK: sa tu wartosciowe, sprawdzalne wzorce i kontrprzyklady. Najwieksza
+nowa wartosc dla adaptacyjnego optymalizatora to rzetelny wybor wariantu
+i walidacja bramek, nie kolejna obietnica uniwersalnego mnoznika szybkosci.

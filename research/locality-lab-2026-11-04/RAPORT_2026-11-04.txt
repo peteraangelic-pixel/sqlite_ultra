@@ -1,0 +1,291 @@
+LOCALITY LAB: RAM staging, gather, SIMD i rdzenie pomocnicze
+Data raportu: 2026-11-04 (data kontekstu uzytkownika).
+Katalog: C:\Users\Vizua\Documents\sqlite super\locality-lab
+
+W SKROCIE
+
+Pomysl ma techniczny sens jako optymalizacja wspolpracujacego programu.
+Nie jest to nowy sprzetowy poziom L4 ani uniwersalny przyspieszacz Windows.
+Wykonalem 100 zestawow parametrow, 3395 mierzonych prob, po 5 powtorzen
+kazdej metody, plus rozgrzewki i testy poprawnosci. Wszystkie porownania
+wynikow obliczen przeszly. Dla kontrolnej wersji v2 rozgrzewki sprawdzaly
+takze kazdy kopiowany element bajtowo i we wlasciwej kolejnosci.
+
+Najlepszy pokazowy przypadek to 1 GiB rekordow, 256 MiB potrzebnych pol,
+float32 AVX, 8 przejsc: 788.05 ms bez zmian, 108.72 ms z pakowaniem
+partiami na jednym rdzeniu, 63.56 ms z jednym fizycznym rdzeniem pomocniczym.
+Zysk helpera ponad juz pakujaca wersje to 1.71x, NIE 12.4x.
+12.4x wzgledem bazowego odczytu laczy pakowanie, mniejszy strumien danych,
+zmiane kolejnosci petli, lokalne ponowne uzycie danych i nakladanie faz.
+
+W innym przypadku, jedno przejscie AVX po 1 GiB, kopiowanie PELNYCH
+rekordow zwiekszylo czas z 89.73 do 199.41 ms. Nie ma automatycznej wygranej.
+
+1. CO BYLO W SQLITE
+
+Aktualny sqlite3.c, funkcja ultraSorterRelinkSorted, alokuje zwykly bufor
+sqlite3_malloc64, kopiuje do niego cale rekordy w posortowanej kolejnosci,
+ustawia kolejne pNext i zwalnia stare alokacje/bufor. Konsument czyta potem
+dane liniowo zamiast skakac po rozproszonych adresach.
+
+Nie alokowalismy danych "w L1/L2/L3". Kod operuje adresami pamieci,
+a procesor automatycznie obsluguje cache. Obliczenia wykonuja jednostki
+rdzenia na rejestrach, nie sam cache. Obecna sciezka C nie rezerwuje rdzenia
+do gather. Starsza wersja Rust/Rayon korzystala z puli watkow, nie z celowo
+wydzielonego na stale rdzenia pomocniczego.
+
+Historyczne cale przyspieszenie SQLite obejmowalo rowniez zmiany sortera,
+dekodowania i obslugi alokacji. Nie izolowalo L1, L2 ani L3. Nie uruchamialem
+ponownie benchmarku SQL 50M ani all.test w tej pracy. sqlite3.c nie zmieniony.
+
+2. SPRZET I METODA
+
+Zmierzona topologia przez Windows GetLogicalProcessorInformationEx:
+- AMD Ryzen 9 5950X: 16 rdzeni fizycznych, 32 logiczne.
+- L1 danych: 32 KiB / rdzen; linia cache: 64 B.
+- L2: 512 KiB / rdzen.
+- L3: dwa ODDZIELNE obszary po 32 MiB, nie jeden wspolny bufor 64 MiB.
+- RAM raportowany przez Windows: 68614594560 B.
+- Konsument: maska 1. Fizyczni helperzy: maski 4 i 16, ten sam obszar L3.
+- SMT konsumenta: maska 2. Osobny rdzen helpera: maski 4 i 8.
+- GCC 16.2.0; O3; bez autowektoryzacji scalar, bez fast-math/FMA contraction.
+
+Zrodlo: rekordy 128 B, z czego 32 B uzywane. Kolejnosc to losowa permutacja
+bez powtorzen, znana przed rozpoczeciem pomiaru. Dane tylko do odczytu.
+Nie mierzono odkrywania/sortowania permutacji ani zapisu wynikow z powrotem
+do obiektow. Osobna kontrola przechodzi po zaleznym lancuchu wskaznikow.
+
+Zakres: 32 KiB / 512 KiB / 8 MiB / 128 MiB / 256 MiB / 1 GiB zrodla,
+1 i 8 przejsc, 1 i 32 rundy arytmetyki. Q16.16 na uint32, float32, float64.
+Dziesiec implementacji: scalar / MMX / SSE / SSE2 / AVX / AVX2 stosownie
+do typu. Nie testowano wszystkich odmian SSE, AVX-512 ani innych architektur.
+
+Wall time: QueryPerformanceCounter. User/kernel: GetProcessTimes, suma
+wszystkich watkow. Odczyt user/kernel ma tu praktyczna kwantyzacje 15.625 ms;
+male wartosci, a zwlaszcza zero, nie dowodza braku kosztu CPU.
+
+Alokacja, generowanie danych i first-touch sa POZA pomiarem. Gather, praca
+helperow, uruchamianie ich watkow, synchronizacja i zakonczenie sa W pomiarze.
+To koszt fazy na rezydentnych danych, nie pelny czas aplikacji od jej startu.
+Kazda metoda poprzedzona przemiataniem bufora 96 MiB, bez gwarancji oproznienia
+wszystkich cache. Bez licznikow missow, blokady zegara i izolacji Windows
+od innych zadan. Min/max i wszystkie surowe probki zachowane w CSV.
+
+3. NAJWAZNIEJSZY WYNIK: REUSE I HELPERY
+
+Wersja v2, staging_controls, 1 GiB zrodla, float32 AVX, 8 przejsc,
+1 runda arytmetyki, CALKOWITY bufor pipeline 2 MiB. Mediany z 5, ms:
+
+  metoda                                       wall
+  bezposrednio losowo, 1 rdzen                  788.05
+  software prefetch, 1 rdzen                    408.42
+  bezposrednio, 2 rdzenie                       415.08
+  bezposrednio, 3 rdzenie                       293.18
+  pakowanie partiami + reuse, 1 rdzen           108.72
+  konsument + 1 fizyczny helper                  63.56
+  konsument + 2 fizyczne helpery                 74.56
+  konsument + 2 watki HT osobnego rdzenia        69.96
+  helper na SMT TEGO SAMEGO rdzenia co konsument 92.02
+
+Rozrzut: direct 738.33..841.69 ms, tiled 103.32..161.65 ms,
+pipeline_1 60.39..80.46 ms. To nie pojedynczy wybrany najszybszy strzal,
+ale tez nie laboratoryjnie ustalone uniwersalne mnozniki.
+
+Fazy pipeline_1: pack 44.68 ms, compute 62.51 ms, wall 63.56 ms.
+Pack NAKLADA sie na compute; sumowanie faz byloby bledem.
+Mediany user/kernel: 93.75 / 31.25 ms. Dwa helpery: 187.50 / 46.875 ms,
+czyli dodatkowe watki nie sa darmowe i w tym przypadku nie poprawily wall.
+Mediany poszczegolnych faz nie musza sumowac sie do mediany calej proby.
+
+Wazne: tiled/pipeline licza 8 razy na jednej partii przed jej oddaniem,
+zamiast wykonac 8 globalnych przejsc. To wymaga niezaleznych rekordow,
+niezmiennych danych i braku bariery miedzy globalnymi przejsciami.
+Nie wolno bez sprawdzenia przenosic tej transformacji do dowolnego programu.
+
+4. CZY 64-256 MiB RAM DZIALA JAK L4?
+
+Ten sam 1 GiB / float32 AVX. Rozmiar oznacza LACZNA pamiec slotow wszystkich
+helperow, nie rozmiar jednego slotu. Wszystkie liczby z poprawionej v2.
+
+  bufor      1 przejscie: 2 helpery  8 przejsc: 1 helper
+   32 KiB           37.60 ms                  76.64 ms
+  256 KiB           28.66 ms                  72.68 ms
+    2 MiB           25.44 ms                  63.56 ms
+   64 MiB           48.33 ms                 122.21 ms
+  256 MiB           41.34 ms                 112.78 ms
+
+Wieksza rezerwacja nie wygrywa. W tych danych najlepszy byl 2 MiB,
+ale nie jest to uniwersalny optymalny rozmiar. Nie mierzono wystarczajaco
+gesto rozmiarow ani stanow obciazenia, by oglosic globalne optimum.
+
+Bufor RAM nadal ma fizyczne opoznienie RAM. Zysk pochodzi z lepszej kolejnosci
+i upakowania transferow oraz ponownego uzycia, a nie z utworzenia szybszej
+pamieci przez samo wydzielenie obszaru. Nie da sie tu wskazac jednego poziomu
+cache jako sprawcy: brak licznikow sprzetowych i kilka zmian naraz.
+VirtualLock zapobiega stronicowaniu; NIE przenosi obszaru do L1/L2/L3.
+
+5. PELNE REKORDY JAK SQLITE A TYLKO POTRZEBNE POLA
+
+Wersja v2, whole_record, 1 GiB zrodla, float32 AVX, ms:
+
+  metoda                          1 przejscie  8 przejsc
+  losowy odczyt                     89.73        738.60
+  software prefetch                 50.33        418.27
+  kopiowanie pelnych 128 B          199.41        443.21
+  pakowanie tylko 32 B              77.90        145.04
+  tylko compute na pelnych kopiach  32.40        260.01
+  tylko compute na upakowanych      10.49         93.17
+
+Ostatnie 2 wiersze NIE zawieraja kosztu przygotowania. Nie sa uczciwym
+samodzielnym wynikiem dla jednorazowego zastosowania.
+gather_full zachowuje rozmiar rekordu, ale nie naprawia wskaznikow w jego
+wnetrzu. Odczytuje tylko hot. To kontrola ukladu, nie relokator grafow.
+
+Pierwszy full gather: samo kopiowanie ~168.14 ms i compute ~30.87 ms.
+Prosty model przewiduje zwrot okolo 3 przejsc wobec naive direct, ale dopiero
+okolo 9 wobec prefetch. To estymacja, NIE pomiar dokladnie dla R=3 lub R=9.
+Zmierzono R=1 i R=8; przy R=8 full gather nadal przegrywal z prefetch.
+
+6. CZY SIMD ZMIENIA OBRAZ?
+
+Pierwsza seria v1, isa: 128 MiB zrodla, 1 przejscie, 1 runda, ms.
+W kazdej linii ten sam typ danych i ta sama arytmetyka dla wszystkich metod.
+
+  kernel       direct  prefetch  pack+compute  compute juz packed
+  Q16 scalar    36.81     9.17       11.48          5.77
+  Q16 MMX       24.47     7.30       10.52          4.15
+  Q16 SSE2      17.48     7.18        9.94          1.78
+  Q16 AVX2      11.25     5.96        8.57          1.71
+  f32 scalar    25.70     7.70       11.37          3.50
+  f32 SSE       10.00     6.14        8.70          1.55
+  f32 AVX       10.32     5.60        9.67          1.42
+  f64 scalar    15.95     6.12        8.13          2.57
+  f64 SSE2      10.06     6.05        8.39          1.61
+  f64 AVX        9.15     5.42        7.51          1.55
+
+Wynik f32 AVX pack jest praktycznie remisem (paired median speedup 0.994),
+mimo ze iloraz osobnych median wyglada odrobine lepiej. Nie nalezy reklamowac
+tak malej roznicy jako przewagi. Wiele innych roznic kilku procent tez
+nie jest rozstrzygajacych przy tym rozrzucie i 5 probkach.
+
+Przy 32 rundach np. f32 AVX: direct 65.23, prefetch 20.89, pack 24.26 ms.
+Wiecej arytmetyki nie gwarantuje wygranej pakowania ani wiekszego mnoznika.
+MMX ma tutaj jawny kod MMX i EMMS, ale nie jest mistrzowsko strojona
+implementacja historyczna. Scalar FP uzywa skalarnych XMM, nie packed SIMD.
+Instrukcje potwierdzone w disassembly; patrz assembly-audit.txt.
+
+Kontrola helperow v2, 256 MiB, 1 przejscie, 1 runda, ms:
+
+  kernel        direct  prefetch  direct_3  tiled  helper_1  helper_2
+  Q16 scalar     96.26    20.61     34.02   20.20   15.87      9.87
+  f32 AVX        21.13    12.82      8.07   13.91   11.41      7.21
+  f64 AVX        22.74    12.14      8.23   12.89   12.85      7.85
+
+Nie wolno uznac 7.85 vs 8.23 ms za dowod uniwersalnej przewagi helperow
+nad zwyklym zrownolegleniem. Natomiast 1-watkowy prefetch jest silna,
+tania kontrola i czesto lepsza od kopiowania pelnego bufora.
+
+7. ZALEZNE WSKAZNIKI: OGRANICZENIE WIEDZY O PRZYSZLOSCI
+
+v2, chain_controls, 128 MiB, Q16 scalar, ms:
+                              1 przejscie   8 przejsc
+  znane indeksy, 2 linie cache     50.77        425.64
+  zalezne nastepne adresy          93.44        777.82
+  przejdz lancuch, spakuj, licz    99.33        134.61
+
+Znane indeksy tez dotykaja drugiej linii rekordu, gdzie jest next, dzieki
+czemu nie mylimy dodatkowego ruchu z sama zaleznoscia adresow.
+dependent zna poczatek kazdego bloku 1024 rekordow; pack_chain ma jeden
+nieprzerwany lancuch. Ich wiedza o adresach nie jest identyczna.
+Jednorazowe przygotowanie przegrywa; wielokrotny odczyt moze splacic koszt.
+Generator danych zna calosc, ale sam helper nie ma magicznego sposobu na
+poznanie przyszlego adresu, jezeli wynika on z jeszcze nieodczytanych danych.
+
+8. CO MOZNA Z TEGO ZROBIC
+
+Najbardziej sensowny produkt: biblioteka/API wspolpracujaca z aplikacja,
+ktora zna potrzebne pola, kolejnosc, czas zycia i dopuszczalne przestawienie
+obliczen. Przyklady do pozniejszej walidacji: pipeline baz danych, ECS,
+przetwarzanie obiektow fizyki/animacji, analityka, symulacje, grafy.
+To sa KANDYDACI, nie zmierzone tutaj aplikacje.
+
+Program zewnetrzny nie zna automatycznie wszystkich wskaznikow, aliasow,
+inwariantow i zapisow obcego procesu. Relokacja obiektow bez aktualizacji
+odwolan psuje program; kopia bez obslugi zmian daje nieaktualne dane.
+Sterownik ani admin nie rozwiazuja tego problemu semantyki. Przenoszenie
+stron fizycznych z zachowaniem adresow wirtualnych to inna operacja niz
+zmiana polozenia pol i obiektow wewnatrz stron.
+
+Mniej inwazyjny kierunek bez kodu zrodlowego istnieje badawczo: profilowanie
+wybranych goracych odczytow i wstawianie prefetch do konkretnego programu.
+Nie jest to gotowy uniwersalny plugin do kazdej gry.
+
+Zyski oczekiwane glownie przy ograniczeniu dostepem do pamieci, duzej liczbie
+losowych odczytow, znanej kolejnosci i reuse. Mniejsze lub ujemne: dane juz
+ciagle, brak reuse, intensywne aktualizacje, konieczny writeback, bariery,
+wyczerpana przepustowosc RAM, malo wolnych rdzeni lub ograniczenie GPU.
+3x przyspieszenie czesci stanowiacej 20% czasu calego programu daje tylko
+~1.154x dla calosci (prawo Amdahla), nie 3x FPS.
+
+Nastepny krok: jedna rzeczywista aplikacja i realny workload, porownanie
+z jej najlepsza obecna wersja, pomiary czasu calosci / p95 / p99 oraz
+licznikow cache/DRAM. Przed writebackiem i mutacja osobne testy poprawnosci.
+Nie instalowac na tej podstawie globalnego relokatora pamieci do Windows.
+
+9. PROWENIENCJA I ODTWORZENIE
+
+full-2026-11-04: 72 zestawy, 2155 prob, 431 grup, 592.69 s.
+Uzyto locality_bench_v1.exe. Zachowane surowe CSV i summary.csv.
+Odkryto blad raportowania najmniejszego staging: v1 "32 KiB" przy pipeline
+bylo faktycznie 64/128 KiB. Nie uzywac tego wiersza do rownego budzetu.
+Ta seria jest eksploracyjna; nowe kontrole maja pierwszenstwo.
+
+controls-2026-11-04: 28 zestawow, 1240 prob, 248 grup, 521.13 s.
+Uzyto locality_bench_measured_v2.exe; identyczne zrodlo zachowano jako
+locality_bench_measured_v2.cpp. Poprawne actual_stage_bytes, sprawdzanie
+kolejnosci kopii w rozgrzewce i brak false sharing licznikow czasu helperow.
+
+Obecne locality_bench.cpp/exe dodaja po tym pomiarze tylko utwardzenie
+CLI i obslugi bledow: limit stage, bezpieczne anulowanie/join watkow,
+self-test z wstrzyknietym bledem walidacji. Nie sa binarka tabel v2!
+Finalny build: exit 0, bez ostrzezen. Self-test: PASS. Final-smoke:
+10 kerneli x 17 metod, 170 mierzonych przypadkow, wszystkie poprawne,
+plus rozgrzewki z bitowym sprawdzeniem kopii. Stage=-1 bezpiecznie odrzucony.
+Przebieg all.test: NIE uruchamiany. Pliki SQLite: NIE modyfikowane.
+
+Build:
+  .\locality-lab\build.ps1
+  .\locality-lab\locality_bench.exe --self-test
+  .\locality-lab\run.ps1 -Plan Full -Repetitions 5
+  .\locality-lab\run-controls.ps1 -Repetitions 5
+  .\locality-lab\summarize.ps1 -ResultsDirectory KATALOG_WYNIKOW
+
+Reprodukcja binarki v2: dokladne flagi z build.ps1, ale kompilowac
+locality_bench_measured_v2.cpp do osobnej nazwy. Nie nadpisywac dowodow.
+Mnozniki w summary.csv to MEDIANY PAROWANYCH ilorazow dla tych samych seedow,
+niekoniecznie ilorazy osobnych median pokazanych w tabelach tekstowych.
+
+SHA256:
+  v1 exe: 2F2F923EA81AC0BA5E1386F278D6F9EB87C4BF100328CC5796C3E62CC26E4878
+  v2 exe: 73DCD3CCE162305AD49CD99AEFFCDF1C4BDC6D53A71A683E7516A16576999A70
+  v2 cpp: 1B5CE2C48D424442D354932FE266E05A7BAD48D96B32D5EAFAB715759538E8A8
+  final exe: 70BB75ED3E34D2F4C3D6DE73273265D9CBE75B04E66C58158EB2DD5B9009FD50
+  full raw: 859DFDA27AE7A0637ED0BB2D972718E913A45D13A97254C7C2F1938FFAD7E4CD
+  control raw: F9CEB88271D9E5BAC48C3A44B430BD1515A517561BB9DE01CFD6405DFABD61B2
+  niezmieniony sqlite3.c: F05FB894F76BFB1F83C4B3D205010428CC8AC5381F667F89825221F8EF686EFB
+
+10. ZRODLA PIERWOTNE DO DYSKUSJI
+
+Zmiana ukladu danych / AoS-SoA i koszt transformacji:
+https://www.intel.com/content/www/us/en/developer/articles/technical/memory-layout-transformations.html
+
+Helper threads i alternatywny inline prefetch, badanie autorow z 2020:
+https://arxiv.org/abs/2009.00202
+
+Windows: topology / czas CPU wszystkich watkow / VirtualLock:
+https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getlogicalprocessorinformationex
+https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes
+https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtuallock
+
+Nie cytujemy cudzych mnoznikow jako naszych wynikow. Tabele powyzej pochodza
+z lokalnych CSV; dokumentacja tlumaczy mechanizmy i ograniczenia.

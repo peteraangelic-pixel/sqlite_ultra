@@ -1,0 +1,170 @@
+{
+  "date": "2026-11-04",
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 8,
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+    },
+    {
+      "path": "ADAPTACYJNY_PLAN_2026-11-04.txt",
+      "bytes": 12227,
+      "sha256": "6a88ae14a54d2470a98c4e4fe11219ca060c1b5c0d8c27e448d399ba741825a3"
+    },
+    {
+      "path": "assembly-audit.ps1",
+      "bytes": 1257,
+      "sha256": "e1561d16ad65edf9438e494bfee1ec13eb55ce8c11d0b1041950f097c36e29b4"
+    },
+    {
+      "path": "assembly-audit.txt",
+      "bytes": 6547,
+      "sha256": "8c15084c3cf9f88e57f3cf091b2ce4f1d683f5af303c3ae8105534b7a89dabde"
+    },
+    {
+      "path": "audits/ctrader-2026-11-04/check_protocol.py",
+      "bytes": 4158,
+      "sha256": "0213fcd47438eaeb9d4d2f3ca4da4f95ab5d9610f3afd3eb706fffc05ef3f184"
+    },
+    {
+      "path": "audits/ctrader-2026-11-04/REVIEW.txt",
+      "bytes": 11517,
+      "sha256": "1567aa63982111c82c06150f26c5d24f8010c174a400d2d3e68ea9a29ea904d7"
+    },
+    {
+      "path": "build.ps1",
+      "bytes": 432,
+      "sha256": "72bfd48651b9d08f3899fe840949c44557650e46b85bc80a591e4a51bc5e210b"
+    },
+    {
+      "path": "controls-2026-11-04/execution.log",
+      "bytes": 89668,
+      "sha256": "2fc91d786eb20459c36cbb0524d29e7257b5cd46b3f6c2513fbcc3ce0e29541e"
+    },
+    {
+      "path": "controls-2026-11-04/hardware.txt",
+      "bytes": 3100,
+      "sha256": "1c700c69bc4bd80c4016836f3b9dea409e9aa676d00c0e4809ad1440048f2ea7"
+    },
+    {
+      "path": "controls-2026-11-04/raw.csv",
+      "bytes": 177340,
+      "sha256": "f9ceb88271d9e5bac48c3a44b430bd1515a517561bb9de01cfd6405dfabd61b2"
+    },
+    {
+      "path": "controls-2026-11-04/summary.csv",
+      "bytes": 46053,
+      "sha256": "580bf4464f22dd2021cc7462555c20867e3805423da0d82efd27986eebe32940"
+    },
+    {
+      "path": "final-smoke/execution.log",
+      "bytes": 31892,
+      "sha256": "48bca5d15effd3764844198b114b48767917a856a831f6000731022c678d3bee"
+    },
+    {
+      "path": "final-smoke/hardware.txt",
+      "bytes": 3100,
+      "sha256": "89151b37b70c27aa7750f139528f8cd9081487f5f3a3cc26d259b8d6b0583d33"
+    },
+    {
+      "path": "final-smoke/raw.csv",
+      "bytes": 20750,
+      "sha256": "0822478a6ab7550e46510b09f93b69c3de8fa2d2add802e613a16f81952851cb"
+    },
+    {
+      "path": "full-2026-11-04/execution.log",
+      "bytes": 229988,
+      "sha256": "4d990bb5d0b0e41d125f71e441ef23e1875f5b8aa2b3c30349a46e9a155228a5"
+    },
+    {
+      "path": "full-2026-11-04/hardware.txt",
+      "bytes": 3100,
+      "sha256": "1dac21888ec74b56ab2b97bfd05e6aafabea6d64fae53737ccf0fd6074b26166"
+    },
+    {
+      "path": "full-2026-11-04/raw.csv",
+      "bytes": 264065,
+      "sha256": "859dfda27ae7a0637ed0bb2d972718e913a45d13a97254c7c2f1938ffad7e4cd"
+    },
+    {
+      "path": "full-2026-11-04/summary.csv",
+      "bytes": 71578,
+      "sha256": "ea2dfacdf63e13e2d748c73a81215a542e17f8612e492fe73adb166891c715fd"
+    },
+    {
+      "path": "locality_bench.cpp",
+      "bytes": 23213,
+      "sha256": "2d34b11b21ab8da2874c7d266dbbe45dcdd313ec915b8d1db1eb403111402728"
+    },
+    {
+      "path": "locality_bench.exe",
+      "bytes": 3561584,
+      "sha256": "70bb75ed3e34d2f4c3d6de73273265d9cbe75b04e66c58158eb2dd5b9009fd50"
+    },
+    {
+      "path": "locality_bench_measured_v2.cpp",
+      "bytes": 21632,
+      "sha256": "1b5ce2c48d424442d354932fe266e05a7bad48d96b32d5eafab715759538e8a8"
+    },
+    {
+      "path": "locality_bench_measured_v2.exe",
+      "bytes": 3531356,
+      "sha256": "73dcd3cce162305ad49cd99aeffcdf1c4bdc6d53a71a683e7516a16576999a70"
+    },
+    {
+      "path": "locality_bench_v1.exe",
+      "bytes": 3495473,
+      "sha256": "2f2f923ea81ac0ba5e1386f278d6f9eb87c4bf100328cc5796c3e62cc26e4878"
+    },
+    {
+      "path": "RAPORT_2026-11-04.txt",
+      "bytes": 15180,
+      "sha256": "b74965d39c2b964b5da94e03bf9dd03a968159bfe9e913e90c4e484c0cf06eac"
+    },
+    {
+      "path": "README.md",
+      "bytes": 9383,
+      "sha256": "192475ee2f92ae87137bf96c494ac5646f1f286786c3668224f3ebc151be827a"
+    },
+    {
+      "path": "run-controls.ps1",
+      "bytes": 2565,
+      "sha256": "016c225a19e41500170d3104b1d6148cc77d813945ed6b06a34d1edb815a21bc"
+    },
+    {
+      "path": "run.ps1",
+      "bytes": 3292,
+      "sha256": "f732f35d8cd10ca6d6208888113da74150ded1e6f7a6ec56493a7207295eab72"
+    },
+    {
+      "path": "smoke-validation/execution.log",
+      "bytes": 31892,
+      "sha256": "bb23b9247565aac84c02d9ed5a1ad55b284168f4b051504a80854dd65117f218"
+    },
+    {
+      "path": "smoke-validation/hardware.txt",
+      "bytes": 3100,
+      "sha256": "5d4b36257e7a11f7f12b3f6677c497f93ee81cc3db5b1e685bd589efc3605dcf"
+    },
+    {
+      "path": "smoke-validation/raw.csv",
+      "bytes": 15049,
+      "sha256": "b2a1e1ca053feff0e02a81b39994402cb524a5872d372e7c008cc523f04d5f17"
+    },
+    {
+      "path": "smoke.csv",
+      "bytes": 1639,
+      "sha256": "f77c4feac6f7596aabe73018fb033cbdcb24e568a8c4f61df3f3161d09cd2e12"
+    },
+    {
+      "path": "summarize.ps1",
+      "bytes": 2533,
+      "sha256": "0a6a4e83f48ac0cacdabf933e35814c40dc346cd800a619efcae466b22a071e4"
+    },
+    {
+      "path": "verify_manifest.py",
+      "bytes": 1257,
+      "sha256": "f2486c1807c3cb989862c6c35cbb6718796629cf18d951351f73f28eb7100cff"
+    }
+  ]
+}

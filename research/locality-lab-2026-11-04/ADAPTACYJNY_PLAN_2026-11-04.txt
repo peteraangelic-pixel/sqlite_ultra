@@ -1,0 +1,213 @@
+ADAPTACYJNY OPTYMALIZATOR: KROTKI PRZEGLAD ZRODEL I REALNY ZAKRES
+Data: 2026-11-04
+
+1. CO SPRAWDZONO
+
+Przeglad pobiezny, nie pelny audyt. Bez uruchamiania starego kodu, binarek,
+testow SQLite, skanerow NASK lub all.test. Bez odczytu zawartosci baz,
+rozpakowywania wielkich archiwow, instalowania sterownikow i zmian systemu.
+Zewnetrzne katalogi i repozytoria pozostaly niezmienione. Ten plik to notatka,
+nie implementacja programu, ktory przyspiesza obce procesy.
+
+A. C:\Users\Vizua\Desktop\Projekty CC\Sqlite
+   Jedna notatka: Zalety sqlite_Ultra.txt, 11192 B.
+   Przydatne: historia diagnozy predecode + gather + lokalnosc odczytu.
+   Nie jest zrodlem surowych benchmarkow ani dowodem poprawnosci.
+   Niektore zdania sa zbyt szerokie: nie eliminujemy wszystkich cache missow,
+   a gather kopiuje rekordy po ustaleniu ich porzadku, nie dowolne obiekty OS.
+
+B. C:\Users\Vizua\sqlite_opt
+   Stare amalgamacje, binarki, bazy, dwa archiwa ~2.85 GB i ~0.81 GB.
+   Archiwow nie rozpakowywano. Bez Git w sprawdzonych katalogach.
+   sqlite-amalgamation-3510100\sqlite3new.c:106650:
+     prog 500000 elementow i tablica pointerow, ale dalej niedokonczony
+     fallback i skok do brakujacej etykiety. Nie baza do wdrozenia.
+   sqlite3Ultra.c:106626:
+     mostek kopiuje 48 B do tymczasowych rekordow, sortuje i zwalnia bufor
+     bez zastosowania nowego porzadku do listy SQLite. Prototyp, nie gotowy sorter.
+   sqlite3.h:3576: SQLITE_TRACE_PROFILE (pomiar zakonczonego zapytania).
+   sqlite3.h:3644: sqlite3_progress_handler (wspolpraca/anulowanie).
+   Przydatne sa ksztalty bench_memory.sql i bench_real.sql, nie stare EXE.
+   Warianty C deklaruja rozne wersje SQLite; nazwa katalogu nie ustala bazy.
+
+C. C:\msys64\home\Vizua
+   Po spisie najwyzszego poziomu zajrzano tylko do dwoch drzew SQLite:
+     sqlite_ultra\Sqlite-Claude-Code
+     sqlite_testsuite\sqlite-src-3530300
+   Najbardziej wartosciowe zrodlo w tym przegladzie:
+   sqlite_ultra\Sqlite-Claude-Code\sqlite3.c:108389 ultraParRunJobs:
+     zadanie 0 inline, pozostale przez API watkow SQLite, blad create -> inline,
+     join przed wykorzystaniem wynikow.
+   sqlite3.c:108421 ultraParThreadCount:
+     budzet pSorter->nTask, maks. 16 zadan, serial gdy mniej niz 500000
+     elementow, co najmniej 32768 elementow na zadanie.
+     To adaptacja progowa; NIE uczenie online ani dowod optymalnosci progu.
+   sqlite3.c:108552 ultraSorterRelinkSorted:
+     prefix sums i rozlaczne zakresy docelowe dla rownoleglego gathera;
+     zwalnianie starych alokacji w oryginalnej kolejnosci listy.
+   lib.rs:413: historyczna wersja parallel gather w Rust/Rayon.
+   bench_harness.c:59: prepare poza zegarem, potem pomiar sqlite3_step.
+     Przy ponownym uzyciu poprawic obsluge bledow PRAGMA; w tej kopii
+     wypisuje blad PRAGMA, ale nie przerywa eksperymentu.
+   pma_bench.sh:52: scenariusze spill/in-memory/threads.
+   PERFORMANCE_PLAYBOOK.md:8, :47: mapa wynikow i odrzuconych eksperymentow.
+   PMA_TIMING_REPORT.md:116: liczniki per-step zmienialy czas threaded;
+     lekkie probkowanie jest inne niz zegar przy kazdej operacji.
+   src/vdbesort.c:1741 w sqlite_testsuite: unikanie zajetych workerow i fallback.
+   Git log/status dla msys zostal zablokowany przez uprawnienia narzedzia.
+   Odczyt kodu sie udal; tozsamosci lokalnego HEAD nie potwierdzono.
+
+D. C:\Users\Vizua\Documents\sqlite super
+   Aktualny katalog tej rozmowy: starszy snapshot C INT/TEXT i locality-lab.
+   Nie jest dzialajacym repo Git mimo obecnosci katalogu .git.
+   locality-lab ma wersjonowane binarki pomiarowe, CSV, opis metodologii,
+   kontrole prefetch / tiled / helpers / HT / pelne rekordy i potrzebne pola.
+   Nie kopiowano nowszego drzewa msys do tego snapshotu i nie scalano wersji.
+
+E. GitHub peteraangelic-pixel/sqlite_ultra (odczyt przez konektor)
+   Repo prywatne, dostep odczytu potwierdzony.
+   Domyslna galaz: correctness-predecode. Nie traktowac jej jako najnowszej linii.
+   Sprawdzono jej katalogi oraz nowsza c-port-release/Sqlite-Claude-Code.
+   PARSORT_PROTO_REPORT.md: opis stable merge-path, parallel gather,
+     budzetow watkow i fallbacku inline. Historyczne wyniki nie uruchamiane tutaj.
+   MULTIPLATFORM_BENCH_REPORT.md: pomiary wielu platform; roznice architektury,
+     libc i srodowiska. Nie dowodzi jednej najlepszej polityki dla wszystkich CPU.
+   SPILL_ANOMALY_ANALYSIS.md: efekt cache-sized paczek i sekwencyjnego merge;
+     ograniczenia VM z mala pamiecia; lista odrzuconych eksperymentow.
+   Wnioski raportow sa materialem do hipotez; nie powtorzono pomiarow ani CI.
+
+F. GitHub peteraangelic-pixel/NASK
+   Sprawdzono main (README 7 B), katalogi galezi
+     codex/multi-program-lab-20261103 oraz arena/a29ca234-nask,
+   i dokument research/transfer-actions-2026-11-03.md.
+   Przydatne sa wzorce: parytet obliczen, hash faktycznie uzytego artefaktu,
+   oddzielna bramka walidacji i ograniczone eksperymenty. Nie znaleziono w tych
+   przeczytanych materialach gotowego adaptacyjnego optymalizatora Windows.
+   To nie pelny audyt wszystkich galezi ani operacja konkursowa/sieciowa.
+
+2. DOPRECYZOWANIE WYNIKU 12.4x
+
+Surowe czasy w locality-lab sa zachowane; nie wycofujemy zmierzonych liczb.
+To jednak syntetyczny model znanych, losowych odczytow i ponownego uzycia.
+
+Wazniejsze ograniczenie, ktore trzeba nazwac wprost:
+  locality_bench.cpp:251 definiuje referencje jako wynik jednego przejscia
+  pomnozony przez passes. Metody mierzone wykonuja przejscia wielokrotnie.
+  Dane i arytmetyka w kolejnych przejsciach sa IDENTYCZNE i nie ma writeback.
+  W tym konkretnym zadaniu czesc pracy mozna nawet zastapic zapamietaniem
+  wyniku i mnozeniem; cache benchmark nie jest pelnym algorytmem aplikacji.
+
+12.4x nie jest prognoza 12.4x CPU/FPS/systemu. Zysk laczy mniejszy strumien
+danych, przestawienie petli, reuse i overlapped packing. Dla tego przypadku
+tiled bez helpera ~109 ms, z jednym helperem ~64 ms: samo dodanie helpera
+daje okolo 1.7x ponad juz zoptymalizowany uklad. Nie nalezy tego ukrywac.
+
+Nastepny benchmark przed decyzja produktowa powinien miec rozne operacje
+w przejsciach (np. rozne parametry albo macierze), realne wyjscia, przypadki
+aktualizacji i wymagany writeback, oraz porownanie z najlepsza bazowa wersja.
+Osobno zadania z globalnymi barierami: ich petli nie mozna swobodnie przestawic.
+Docelowo potrzebny jest rzeczywisty workload aplikacji, nie tylko mikrobenchmark.
+
+3. DLACZEGO SAMA ETYKIETA MMX/SSE/AVX NIE WYSTARCZA
+
+Te same instrukcje load/mul/add moga czytac mala tablice w L1, duzy liniowy
+strumien, losowe rekordy lub zalezne wskazniki. Koszt zalezy od adresow,
+rozmiaru, reuse, zapisow, rownoleglosci i innych obciazen, nie tylko opcode.
+
+Z naszych CSV, float32 AVX, 1 GiB zrodla:
+  1 przejscie: direct 89.73 ms, full gather 199.41 ms, prefetch 50.33 ms.
+  8 przejsc:   direct 738.60 ms, full gather 443.21 ms, prefetch 418.27 ms.
+Ta sama rodzina ISA, inna oplacalnosc. Kopiowanie pelnych rekordow nie jest
+operacja, ktora zawsze nalezy zablokowac. Zysk musi przekroczyc koszt kopii.
+
+Nie znamy procentu "kopiowania pelnych rekordow" w Windows. To nie kategoria
+procesow OS. Kopiowanie bylo w naszym eksperymencie dodatkowa transformacja.
+memcpy uzywane przez OS/aplikacje i gather-compaction to nie to samo zadanie.
+
+4. CO MOZNA ROZPOZNAC AUTOMATYCZNIE
+
+Profiler moze wskazac:
+- gorace procesy/moduly/funkcje i fazy, aktywnosc oraz oczekiwania watkow;
+- czy warto badac CPU, I/O, synchronizacje, GPU, alokacje lub dostep do pamieci;
+- na wspieranym sprzecie: IPC/CPI, probki missow/latencji, presje TLB/LLC,
+  instrukcje i liczniki ruchu pamieci, zgodnie z zakresem dostepnych licznikow.
+
+Windows WPR/WPA i AMD uProf dostarczaja czesci tych mechanizmow. W tej sesji
+potwierdzono C:\WINDOWS\system32\wpr.exe. Nie potwierdzono instalacji WPA/uProf;
+nie uruchamiano trace i niczego nie instalowano. WPR CPU sampling sam nie daje
+automatycznie wszystkich metryk pamieci, typow danych ani mapy wskaznikow.
+
+Kilka cech moze wystarczyc do WYBORU wsrod gotowych, poprawnych wariantow.
+Nie wystarczy do automatycznego stworzenia bezpiecznej transformacji dowolnego
+EXE/DLL/SYS. Wynik profilera mowi "gdzie boli", nie "ktore obiekty wolno przeniesc".
+Jeden przebieg nie dowodzi zachowania programu dla wszystkich przyszlych danych.
+
+5. REALISTYCZNA ARCHITEKTURA PROGRAMU
+
+Etap 1: obserwator, bez modyfikacji obcego procesu.
+  Lekki pomiar i raport: dominujace fazy, hipoteza ograniczenia, pewnosc,
+  koszt pomiaru. Ciezsze liczniki tylko przy uzasadnieniu i zgodzie.
+  Raport nie jest deklaracja wykonanego przyspieszenia.
+
+Etap 2: adapter do jednej operacji/aplikacji, np. naszego SQLite.
+  Adapter zna format, dlugosc, stride, liste potrzebnych pol, czas zycia,
+  niezmiennosc/snapshot, prawa do przestawiania petli i wymagania poprawnosci.
+  Bez tych gwarancji gather/helpers pozostaja WYLACZONE.
+  Warianty: direct, prefetch, gather-full, hot-pack, tiled, helper1/2/HT.
+
+Etap 3: kontroler oplacalnosci.
+  Klucz profilu: hash wersji programu/modulu, CPU/topologia, typ operacji,
+  rozmiar/stride danych, reuse, zapisy i wspolbieznosc, aktualna faza/obciazenie.
+  Nie tylko nazwa EXE lub lista instrukcji. Nie tylko analiza pierwszego startu.
+  Model: Tprepare + R*Tpacked + Twriteback + Tsync + Tprofiling < R*Tdirect.
+  Model pomaga odrzucac pomysly; ostateczna decyzja po pomiarze calosci.
+
+Etap 4: kontrolowana kalibracja i walidacja.
+  Dla czystych operacji mozna replayowac ten sam snapshot i porownac wyniki.
+  Operacji ze skutkami ubocznymi nie wolno bezkarnie uruchomic podwojnie.
+  Wymagac poprawnosci (takze ustalonej semantyki FP), powtarzalnego zysku
+  wyraznie wiekszego niz szum/narzut i niewzrostu p95/p99 poza ustalony budzet.
+  Mierzyc rowniez procesy konkurujace, pamiec i koszt CPU helperow.
+
+Etap 5: bezpieczny fallback i ponowna ocena.
+  Niepewnosc/brak adaptera -> brak ingerencji. Limit RAM i watkow, mozliwosc
+  przerwania, rozlaczne bufory/epoki, invalidacja profilu po aktualizacji.
+  Po zmianie workloadu ponowna ocena. Nie ma ogolnej gwarancji "nigdy nie
+  spowalnia": uczenie i pomiar maja koszt, a faza moze zmienic sie nagle.
+  Mozna ograniczyc ryzyko i narzut, nie uczciwie obiecac ich braku.
+
+6. OS, GRY I STEROWNIKI
+
+Mozna profilowac kernel i sterowniki oraz szukac goracych sciezek/DPC/ISR.
+To nie daje automatycznie prawa ani mozliwosci ich przebudowy. Driver ma
+wlasnosc pamieci, DMA, synchronizacje, limity czasowe i integralnosc kodu.
+HVCI wymaga m.in. braku bezposrednich zmian wykonywalnej pamieci systemowej
+i braku dynamicznego kodu kernela. Nie planujemy obchodzenia tych zabezpieczen.
+
+Na start: bez injectowania DLL, patchowania kernela, globalnego zmieniania
+priorytetow/affinity, podmieniania sterownikow i dotykania anti-cheat.
+Zysk w czesci CPU nie musi zwiekszyc FPS przy ograniczeniu GPU lub synchronizacja.
+
+Praktyczny nastepny cel: adaptive controller dla jawnej, zwalidowanej operacji
+w Locality Lab / SQLite, potem prawdziwy workload z rozliczeniem calosci.
+Profiler ogolnosystemowy i wspolpracujace adaptery moga tworzyc jeden produkt,
+ale ogolnosc OBSERWACJI nie oznacza ogolnosci TRANSFORMACJI pamieci.
+
+7. DOKUMENTACJA PIERWOTNA I LINKI
+
+Windows CPU sampling, scheduler, DPC/ISR:
+https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis
+AMD uProf: zakres profilowania i zaleznosci sprzetowe:
+https://docs.amd.com/r/en-US/57368-uProf-user-guide/7.9.1.-Overview
+Transformacje ukladu danych i ich koszt:
+https://www.intel.com/content/www/us/en/developer/articles/technical/memory-layout-transformations.html
+Ograniczenia HVCI dla kodu sterownika:
+https://learn.microsoft.com/en-us/windows-hardware/drivers/driversecurity/implement-hvci-compatible-code
+
+Wybrane materialy repo (przeczytane, benchmarkow nie powtarzano):
+https://github.com/peteraangelic-pixel/sqlite_ultra/blob/c-port-release/Sqlite-Claude-Code/PARSORT_PROTO_REPORT.md
+https://github.com/peteraangelic-pixel/sqlite_ultra/blob/c-port-release/Sqlite-Claude-Code/MULTIPLATFORM_BENCH_REPORT.md
+https://github.com/peteraangelic-pixel/sqlite_ultra/blob/c-port-release/Sqlite-Claude-Code/SPILL_ANOMALY_ANALYSIS.md
+https://github.com/peteraangelic-pixel/NASK/blob/codex/multi-program-lab-20261103/research/transfer-actions-2026-11-03.md
+
+STATUS: koncepcja i mapa zrodel, nie obietnica ani gotowy Windows optimizer.

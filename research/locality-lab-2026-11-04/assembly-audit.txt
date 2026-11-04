@@ -1,0 +1,124 @@
+Explicit-instruction audit; build disables loop/SLP auto-vectorization and FMA contraction.
+
+double calc_avx<3>(Access, unsigned long long, int, bool)
+   1400232c0:	c5 fd 72 f1 01       	vpslld $0x1,%ymm1,%ymm0
+   1400232c8:	c5 fd fe c1          	vpaddd %ymm1,%ymm0,%ymm0
+   1400232cc:	c5 fd 72 d0 02       	vpsrld $0x2,%ymm0,%ymm0
+   1400232d1:	c5 fd fe c2          	vpaddd %ymm2,%ymm0,%ymm0
+   1400232e2:	c5 fd fe e4          	vpaddd %ymm4,%ymm0,%ymm4
+   140023340:	c5 fd 72 f1 01       	vpslld $0x1,%ymm1,%ymm0
+   140023348:	c5 fd fe c1          	vpaddd %ymm1,%ymm0,%ymm0
+   14002334c:	c5 fd 72 d0 02       	vpsrld $0x2,%ymm0,%ymm0
+   140023351:	c5 fd fe c2          	vpaddd %ymm2,%ymm0,%ymm0
+   140023362:	c5 fd fe e4          	vpaddd %ymm4,%ymm0,%ymm4
+   140023452:	c5 fd fe e4          	vpaddd %ymm4,%ymm0,%ymm4
+
+double calc_avx<6>(Access, unsigned long long, int, bool)
+   140023530:	c5 fc 59 c2          	vmulps %ymm2,%ymm0,%ymm0
+   140023537:	c5 fc 58 c1          	vaddps %ymm1,%ymm0,%ymm0
+   140023544:	c5 e4 58 d8          	vaddps %ymm0,%ymm3,%ymm3
+   1400235a0:	c5 fc 59 c2          	vmulps %ymm2,%ymm0,%ymm0
+   1400235a7:	c5 fc 58 c1          	vaddps %ymm1,%ymm0,%ymm0
+   1400235b4:	c5 e4 58 d8          	vaddps %ymm0,%ymm3,%ymm3
+
+double calc_avx<9>(Access, unsigned long long, int, bool)
+   140023720:	c5 fd 59 c2          	vmulpd %ymm2,%ymm0,%ymm0
+   140023727:	c5 fd 58 c1          	vaddpd %ymm1,%ymm0,%ymm0
+   140023734:	c5 e5 58 d8          	vaddpd %ymm0,%ymm3,%ymm3
+   140023790:	c5 fd 59 c2          	vmulpd %ymm2,%ymm0,%ymm0
+   140023797:	c5 fd 58 c1          	vaddpd %ymm1,%ymm0,%ymm0
+   1400237a4:	c5 e5 58 d8          	vaddpd %ymm0,%ymm3,%ymm3
+
+double calc<0>(Access, unsigned long long, int, bool)
+   140021de1:	f2 0f 58 c8          	addsd  %xmm0,%xmm1
+   140021df6:	f2 0f 58 c1          	addsd  %xmm1,%xmm0
+   140021e07:	f2 0f 58 c8          	addsd  %xmm0,%xmm1
+   140021e18:	f2 0f 58 c1          	addsd  %xmm1,%xmm0
+   140021e29:	f2 0f 58 c8          	addsd  %xmm0,%xmm1
+   140021e3a:	f2 0f 58 c1          	addsd  %xmm1,%xmm0
+   140021e4b:	f2 0f 58 c8          	addsd  %xmm0,%xmm1
+   140021e58:	f2 0f 58 c1          	addsd  %xmm1,%xmm0
+
+double calc<1>(Access, unsigned long long, int, bool)
+   140021fb3:	0f 72 f4 01          	pslld  $0x1,%mm4
+   140021fb7:	0f fe c4             	paddd  %mm4,%mm0
+   140021fba:	0f 72 d0 02          	psrld  $0x2,%mm0
+   140021fbe:	0f fe c7             	paddd  %mm7,%mm0
+   140021fc4:	0f 72 f4 01          	pslld  $0x1,%mm4
+   140021fc8:	0f fe cc             	paddd  %mm4,%mm1
+   140021fcb:	0f 72 d1 02          	psrld  $0x2,%mm1
+   140021fcf:	0f fe cf             	paddd  %mm7,%mm1
+   140021fd5:	0f 72 f4 01          	pslld  $0x1,%mm4
+   140021fd9:	0f fe d4             	paddd  %mm4,%mm2
+   140021fdc:	0f 72 d2 02          	psrld  $0x2,%mm2
+   140021fe0:	0f fe d7             	paddd  %mm7,%mm2
+
+double calc<2>(Access, unsigned long long, int, bool)
+   14002234b:	66 0f 72 f1 01       	pslld  $0x1,%xmm1
+   140022350:	66 0f 72 f0 01       	pslld  $0x1,%xmm0
+   140022355:	66 0f fe cd          	paddd  %xmm5,%xmm1
+   140022359:	66 0f fe c4          	paddd  %xmm4,%xmm0
+   14002235d:	66 0f 72 d1 02       	psrld  $0x2,%xmm1
+   140022362:	66 0f 72 d0 02       	psrld  $0x2,%xmm0
+   140022367:	66 0f fe cf          	paddd  %xmm7,%xmm1
+   14002236b:	66 0f fe c7          	paddd  %xmm7,%xmm0
+   140022380:	66 0f fe d1          	paddd  %xmm1,%xmm2
+   140022384:	66 0f fe d8          	paddd  %xmm0,%xmm3
+   14002240b:	66 0f 72 f1 01       	pslld  $0x1,%xmm1
+   140022410:	66 0f 72 f0 01       	pslld  $0x1,%xmm0
+
+double calc<4>(Access, unsigned long long, int, bool)
+   140022700:	f3 44 0f 59 c9       	mulss  %xmm1,%xmm9
+   140022708:	f3 44 0f 59 c1       	mulss  %xmm1,%xmm8
+   14002270d:	f3 0f 59 f9          	mulss  %xmm1,%xmm7
+   140022711:	f3 0f 59 f1          	mulss  %xmm1,%xmm6
+   140022715:	f3 0f 59 e9          	mulss  %xmm1,%xmm5
+   140022719:	f3 0f 59 e1          	mulss  %xmm1,%xmm4
+   14002271d:	f3 44 0f 58 c8       	addss  %xmm0,%xmm9
+   140022722:	f3 0f 59 d9          	mulss  %xmm1,%xmm3
+   140022726:	f3 44 0f 58 c0       	addss  %xmm0,%xmm8
+   14002272b:	f3 0f 59 d1          	mulss  %xmm1,%xmm2
+   14002272f:	f3 0f 58 f8          	addss  %xmm0,%xmm7
+   140022733:	f3 0f 58 f0          	addss  %xmm0,%xmm6
+
+double calc<5>(Access, unsigned long long, int, bool)
+   140022b60:	0f 59 cb             	mulps  %xmm3,%xmm1
+   140022b66:	0f 59 c3             	mulps  %xmm3,%xmm0
+   140022b69:	0f 58 ca             	addps  %xmm2,%xmm1
+   140022b6c:	0f 58 c2             	addps  %xmm2,%xmm0
+   140022b78:	0f 58 f1             	addps  %xmm1,%xmm6
+   140022b7b:	0f 58 f8             	addps  %xmm0,%xmm7
+   140022be0:	0f 59 cb             	mulps  %xmm3,%xmm1
+   140022be6:	0f 59 c3             	mulps  %xmm3,%xmm0
+   140022be9:	0f 58 ca             	addps  %xmm2,%xmm1
+   140022bec:	0f 58 c2             	addps  %xmm2,%xmm0
+   140022bf8:	0f 58 f1             	addps  %xmm1,%xmm6
+   140022bfb:	0f 58 f8             	addps  %xmm0,%xmm7
+
+double calc<7>(Access, unsigned long long, int, bool)
+   140022e00:	f2 0f 59 dd          	mulsd  %xmm5,%xmm3
+   140022e07:	f2 0f 59 d5          	mulsd  %xmm5,%xmm2
+   140022e0b:	f2 0f 59 cd          	mulsd  %xmm5,%xmm1
+   140022e0f:	f2 0f 59 c5          	mulsd  %xmm5,%xmm0
+   140022e13:	f2 0f 58 dc          	addsd  %xmm4,%xmm3
+   140022e17:	f2 0f 58 d4          	addsd  %xmm4,%xmm2
+   140022e1b:	f2 0f 58 cc          	addsd  %xmm4,%xmm1
+   140022e1f:	f2 0f 58 c4          	addsd  %xmm4,%xmm0
+   140022e28:	f2 0f 58 f3          	addsd  %xmm3,%xmm6
+   140022e2c:	f2 0f 58 fa          	addsd  %xmm2,%xmm7
+   140022e34:	f2 44 0f 58 c1       	addsd  %xmm1,%xmm8
+   140022e39:	f2 44 0f 58 c8       	addsd  %xmm0,%xmm9
+
+double calc<8>(Access, unsigned long long, int, bool)
+   1400230c0:	66 0f 59 d4          	mulpd  %xmm4,%xmm2
+   1400230c7:	66 0f 59 cc          	mulpd  %xmm4,%xmm1
+   1400230cb:	66 0f 58 d5          	addpd  %xmm5,%xmm2
+   1400230cf:	66 0f 58 cd          	addpd  %xmm5,%xmm1
+   1400230dc:	66 0f 58 f2          	addpd  %xmm2,%xmm6
+   1400230e0:	66 0f 58 f9          	addpd  %xmm1,%xmm7
+   140023140:	66 0f 59 d4          	mulpd  %xmm4,%xmm2
+   140023147:	66 0f 59 cc          	mulpd  %xmm4,%xmm1
+   14002314b:	66 0f 58 d5          	addpd  %xmm5,%xmm2
+   14002314f:	66 0f 58 cd          	addpd  %xmm5,%xmm1
+   14002315c:	66 0f 58 f2          	addpd  %xmm2,%xmm6
+   140023160:	66 0f 58 f9          	addpd  %xmm1,%xmm7
