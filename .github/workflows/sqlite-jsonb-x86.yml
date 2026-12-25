@@ -13,14 +13,19 @@ permissions:
 
 jobs:
   benchmark:
+    name: benchmark attempt ${{ matrix.attempt }}
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Check out benchmark branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -87,9 +92,9 @@ jobs:
           PY
 
       - name: Upload raw results and runner details
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: sqlite-jsonb-x86-${{ github.run_id }}
+          name: sqlite-jsonb-x86-${{ github.run_id }}-${{ matrix.attempt }}
           path: |
             benchmarks/sqlite-jsonb/results/results.json
             benchmarks/sqlite-jsonb/results/reuse.json
