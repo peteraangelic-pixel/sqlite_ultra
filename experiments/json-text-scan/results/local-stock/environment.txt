@@ -1,0 +1,6 @@
+gcc (Debian 14.2.0-19) 14.2.0
+Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+GCC flags: -O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_ENABLE_DBSTAT_VTAB
+pinned_cpu=0
+a756dea86041443440c5fc7c80f3559c0e28f6d81367b9a1085da83b3e3dd8bc  /workspace/scratch/sqlite-json-scan.26JofA/sqlite3.c
+e9b319436607166c059ccb8e782aefdfb22b14832c4315443f632e51554d0321  /workspace/scratch/sqlite-json-scan.26JofA/sqlite-prefix24.c

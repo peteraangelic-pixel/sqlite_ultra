@@ -1,9 +1,6 @@
 name: SQLite JSON text scanner experiment
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/sqlite-json-text-scan]
-    paths: ['.github/workflows/json-text-scan.yml', 'experiments/json-text-scan/run.sh']
 permissions:
   contents: read
 jobs:

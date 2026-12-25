@@ -1,0 +1,9 @@
+23240 documents with identical validation, error positions and JSONB bytes
+small_text: +1.45% (IQR 2.68 pp), 8/12
+small_jsonb: +1.18% (IQR 2.08 pp), 12/12
+medium_text: +0.33% (IQR 2.63 pp), 7/12
+large_array: +9.56% (IQR 1.53 pp), 12/12
+escaped_unicode: -8.61% (IQR 2.32 pp), 0/12
+huge_mixed: +14.27% (IQR 5.63 pp), 11/12
+twitter: -0.00% (IQR 3.31 pp), 6/12
+citm: -2.09% (IQR 1.60 pp), 1/12
