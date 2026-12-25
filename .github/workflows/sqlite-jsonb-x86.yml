@@ -1,0 +1,100 @@
+name: SQLite JSONB benchmark (Linux x86-64)
+
+on:
+  push:
+    branches:
+      - manus/sqlite-jsonb-experiments-2026-12-25
+    paths:
+      - "benchmarks/sqlite-jsonb/**"
+      - ".github/workflows/sqlite-jsonb-x86.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out benchmark branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record runner hardware and software
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p benchmarks/sqlite-jsonb/results
+          {
+            date -u
+            uname -a
+            printf '\nArchitecture: '
+            uname -m
+            printf '\nLogical CPUs: '
+            nproc
+            printf '\nCPU model from /proc/cpuinfo:\n'
+            grep -m1 -E '^(model name|Hardware)' /proc/cpuinfo || true
+            printf '\nlscpu:\n'
+            lscpu
+            printf '\nPython:\n'
+            python3 --version
+            printf '\nGCC:\n'
+            gcc --version | head -1
+          } | tee benchmarks/sqlite-jsonb/results/runner-system.txt
+          case "$(uname -m)" in
+            x86_64|amd64) ;;
+            *) echo "Expected x86-64 runner" >&2; exit 1 ;;
+          esac
+
+      - name: Build stock SQLite 3.53.4
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd benchmarks/sqlite-jsonb
+          mkdir -p build
+          curl -fSLo build/sqlite-amalgamation-3530400.zip \
+            https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip
+          unzip -q build/sqlite-amalgamation-3530400.zip -d build
+          gcc -O2 -fPIC -shared \
+            -DSQLITE_THREADSAFE=1 \
+            -DSQLITE_DEFAULT_MEMSTATUS=0 \
+            -DSQLITE_ENABLE_DBSTAT_VTAB \
+            -o build/libsqlite3-35304.so \
+            build/sqlite-amalgamation-3530400/sqlite3.c -lm
+
+      - name: Run JSON TEXT versus JSONB benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd benchmarks/sqlite-jsonb
+          python3 bench.py 2>&1 | tee results/run.log
+          python3 reuse.py 2>&1 | tee results/reuse.log
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("results")
+          data = json.loads((root / "results.json").read_text())
+          assert all(q["parity"] for corpus in data["scan"].values() for q in corpus["queries"])
+          assert all(row["parity"] for row in data["arrays"])
+          assert all(data["index"]["parity"].values())
+          reuse = json.loads((root / "reuse.json").read_text())
+          assert reuse["parity"]
+          print("All saved TEXT/JSONB parity checks pass.")
+          PY
+
+      - name: Upload raw results and runner details
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-jsonb-x86-${{ github.run_id }}
+          path: |
+            benchmarks/sqlite-jsonb/results/results.json
+            benchmarks/sqlite-jsonb/results/reuse.json
+            benchmarks/sqlite-jsonb/results/run.log
+            benchmarks/sqlite-jsonb/results/reuse.log
+            benchmarks/sqlite-jsonb/results/runner-system.txt
+          if-no-files-found: error
+          retention-days: 30
