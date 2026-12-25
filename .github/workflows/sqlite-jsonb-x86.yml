@@ -5,7 +5,9 @@ on:
     branches:
       - manus/sqlite-jsonb-experiments-2026-12-25
     paths:
-      - "benchmarks/sqlite-jsonb/**"
+      - "benchmarks/sqlite-jsonb/bench.py"
+      - "benchmarks/sqlite-jsonb/reuse.py"
+      - "benchmarks/sqlite-jsonb/sqlite_api.py"
       - ".github/workflows/sqlite-jsonb-x86.yml"
 
 permissions:

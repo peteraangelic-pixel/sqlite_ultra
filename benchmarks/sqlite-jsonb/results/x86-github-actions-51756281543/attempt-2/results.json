@@ -1,0 +1,567 @@
+{
+ "env": {
+  "sqlite_version": "3.53.4",
+  "sqlite_compile": "gcc -O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0",
+  "machine": "x86_64",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "cpus": 4,
+  "kernel": "7.0.0-1020-azure",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "python": "3.12.16"
+ },
+ "scan": {
+  "small_wide": {
+   "n_docs": 100000,
+   "avg_text_bytes": 180.1,
+   "insert_text_us_per_doc": 2.22,
+   "text_to_jsonb_us_per_doc": 0.65,
+   "size_text_bytes": 34177024,
+   "size_jsonb_bytes": 14626816,
+   "avg_jsonb_bytes": 133.6,
+   "desc": "100k docs ~180 B: flat object, small array, nested object",
+   "queries": [
+    {
+     "query": "extract_first_key",
+     "text_ms": 44.793,
+     "jsonb_ms": 13.898,
+     "ratio": 3.22,
+     "parity": true,
+     "value": 4999950000
+    },
+    {
+     "query": "filter ->> name",
+     "text_ms": 45.649,
+     "jsonb_ms": 14.387,
+     "ratio": 3.17,
+     "parity": true,
+     "value": 111
+    },
+    {
+     "query": "json_error_position=0",
+     "text_ms": 34.204,
+     "jsonb_ms": 31.06,
+     "ratio": 1.1,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "json_type tags",
+     "text_ms": 44.79,
+     "jsonb_ms": 13.223,
+     "ratio": 3.39,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "json_each tags",
+     "text_ms": 43.182,
+     "jsonb_ms": 16.171,
+     "ratio": 2.67,
+     "parity": true,
+     "value": 300000
+    },
+    {
+     "query": "text length desc",
+     "text_ms": 49.398,
+     "jsonb_ms": 19.005,
+     "ratio": 2.6,
+     "parity": true,
+     "value": 6000000
+    },
+    {
+     "query": "json_group_array ids",
+     "text_ms": 45.693,
+     "jsonb_ms": 15.0,
+     "ratio": 3.05,
+     "parity": true,
+     "value": 588891
+    }
+   ]
+  },
+  "medium_nested": {
+   "n_docs": 10000,
+   "avg_text_bytes": 1183.3,
+   "insert_text_us_per_doc": 2.7,
+   "text_to_jsonb_us_per_doc": 2.58,
+   "size_text_bytes": 23965696,
+   "size_jsonb_bytes": 10272768,
+   "avg_jsonb_bytes": 921.3,
+   "desc": "10k docs ~2 KB: nested user, 10-item array, 10-key object",
+   "queries": [
+    {
+     "query": "meta.ver",
+     "text_ms": 22.052,
+     "jsonb_ms": 1.639,
+     "ratio": 13.45,
+     "parity": true,
+     "value": 59985
+    },
+    {
+     "query": "filter user.tier",
+     "text_ms": 21.821,
+     "jsonb_ms": 1.658,
+     "ratio": 13.16,
+     "parity": true,
+     "value": 2500
+    },
+    {
+     "query": "attrs last key a9",
+     "text_ms": 22.522,
+     "jsonb_ms": 2.444,
+     "ratio": 9.21,
+     "parity": true,
+     "value": 5023188
+    },
+    {
+     "query": "json_each items",
+     "text_ms": 22.604,
+     "jsonb_ms": 3.06,
+     "ratio": 7.39,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> price",
+     "text_ms": 59.145,
+     "jsonb_ms": 40.539,
+     "ratio": 1.46,
+     "parity": true,
+     "value": 10013766.0
+    },
+    {
+     "query": "jsonb_each ->> price",
+     "text_ms": 35.743,
+     "jsonb_ms": 17.44,
+     "ratio": 2.05,
+     "parity": true,
+     "value": 10013766.0
+    }
+   ]
+  },
+  "large_array": {
+   "n_docs": 500,
+   "avg_text_bytes": 45109.7,
+   "insert_text_us_per_doc": 13.91,
+   "text_to_jsonb_us_per_doc": 63.65,
+   "size_text_bytes": 43536384,
+   "size_jsonb_bytes": 20746240,
+   "avg_jsonb_bytes": 41302.7,
+   "desc": "500 docs ~50 KB: 200-element event array",
+   "queries": [
+    {
+     "query": "json_array_length",
+     "text_ms": 19.382,
+     "jsonb_ms": 2.178,
+     "ratio": 8.9,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "deep events[199].ts",
+     "text_ms": 19.295,
+     "jsonb_ms": 1.533,
+     "ratio": 12.58,
+     "parity": true,
+     "value": 850124849500
+    },
+    {
+     "query": "json_each events",
+     "text_ms": 19.947,
+     "jsonb_ms": 2.359,
+     "ratio": 8.45,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> type=click",
+     "text_ms": 57.065,
+     "jsonb_ms": 39.952,
+     "ratio": 1.43,
+     "parity": true,
+     "value": 25000
+    },
+    {
+     "query": "jsonb_each ->> type=click",
+     "text_ms": 29.11,
+     "jsonb_ms": 12.047,
+     "ratio": 2.42,
+     "parity": true,
+     "value": 25000
+    }
+   ]
+  },
+  "escaped_unicode": {
+   "n_docs": 20000,
+   "avg_text_bytes": 292.9,
+   "insert_text_us_per_doc": 2.39,
+   "text_to_jsonb_us_per_doc": 0.57,
+   "size_text_bytes": 13176832,
+   "size_jsonb_bytes": 6328320,
+   "avg_jsonb_bytes": 298.4,
+   "desc": "20k docs ~500 B: escapes, mixed ensure_ascii, CJK",
+   "queries": [
+    {
+     "query": "json_error_position=0",
+     "text_ms": 5.104,
+     "jsonb_ms": 6.987,
+     "ratio": 0.73,
+     "parity": true,
+     "value": 20000
+    },
+    {
+     "query": "note length",
+     "text_ms": 13.807,
+     "jsonb_ms": 9.046,
+     "ratio": 1.53,
+     "parity": true,
+     "value": 3280000
+    },
+    {
+     "query": "note LIKE %\u00e9%",
+     "text_ms": 12.475,
+     "jsonb_ms": 7.341,
+     "ratio": 1.7,
+     "parity": true,
+     "value": 20000
+    },
+    {
+     "query": "path ->>",
+     "text_ms": 8.656,
+     "jsonb_ms": 3.408,
+     "ratio": 2.54,
+     "parity": true,
+     "value": 448890
+    }
+   ]
+  },
+  "huge_doc": {
+   "n_docs": 20,
+   "avg_text_bytes": 974676.3,
+   "insert_text_us_per_doc": 177.15,
+   "text_to_jsonb_us_per_doc": 708.59,
+   "size_text_bytes": 38543360,
+   "size_jsonb_bytes": 19025920,
+   "avg_jsonb_bytes": 949673.3,
+   "desc": "20 docs ~1 MB: 900 KB string, 5000-element array",
+   "queries": [
+    {
+     "query": "blob length",
+     "text_ms": 16.555,
+     "jsonb_ms": 6.292,
+     "ratio": 2.63,
+     "parity": true,
+     "value": 18004000
+    },
+    {
+     "query": "json_each 5000",
+     "text_ms": 11.899,
+     "jsonb_ms": 2.045,
+     "ratio": 5.82,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> v sum",
+     "text_ms": 30.472,
+     "jsonb_ms": 21.206,
+     "ratio": 1.44,
+     "parity": true,
+     "value": 49924319315
+    }
+   ]
+  }
+ },
+ "keypos": [
+  {
+   "n_keys": 1,
+   "doc_bytes": 8,
+   "text_first_us": 1.092,
+   "text_last_us": 1.091,
+   "jsonb_first_us": 0.942,
+   "jsonb_last_us": 0.944
+  },
+  {
+   "n_keys": 8,
+   "doc_bytes": 57,
+   "text_first_us": 1.204,
+   "text_last_us": 1.253,
+   "jsonb_first_us": 0.952,
+   "jsonb_last_us": 0.991
+  },
+  {
+   "n_keys": 64,
+   "doc_bytes": 557,
+   "text_first_us": 2.074,
+   "text_last_us": 2.495,
+   "jsonb_first_us": 0.964,
+   "jsonb_last_us": 1.343
+  },
+  {
+   "n_keys": 512,
+   "doc_bytes": 5413,
+   "text_first_us": 9.383,
+   "text_last_us": 12.276,
+   "jsonb_first_us": 1.159,
+   "jsonb_last_us": 4.167
+  },
+  {
+   "n_keys": 4096,
+   "doc_bytes": 51029,
+   "text_first_us": 71.491,
+   "text_last_us": 95.642,
+   "jsonb_first_us": 2.243,
+   "jsonb_last_us": 25.729
+  }
+ ],
+ "arrays": [
+  {
+   "n": 10,
+   "doc_bytes": 107,
+   "text_count_ms": 0.01,
+   "text_count_val": 10,
+   "jsonb_count_ms": 0.008,
+   "jsonb_count_val": 10,
+   "text_each_v_ms": 0.012,
+   "text_each_v_val": 45,
+   "jsonb_each_v_ms": 0.011,
+   "jsonb_each_v_val": 45,
+   "jsonb_each_v_jsonb_ms": 0.009,
+   "jsonb_each_v_jsonb_val": 45,
+   "parity": true
+  },
+  {
+   "n": 100,
+   "doc_bytes": 1097,
+   "text_count_ms": 0.013,
+   "text_count_val": 100,
+   "jsonb_count_ms": 0.01,
+   "jsonb_count_val": 100,
+   "text_each_v_ms": 0.034,
+   "text_each_v_val": 4950,
+   "jsonb_each_v_ms": 0.029,
+   "jsonb_each_v_val": 4950,
+   "jsonb_each_v_jsonb_ms": 0.019,
+   "jsonb_each_v_jsonb_val": 4950,
+   "parity": true
+  },
+  {
+   "n": 1000,
+   "doc_bytes": 11897,
+   "text_count_ms": 0.056,
+   "text_count_val": 1000,
+   "jsonb_count_ms": 0.023,
+   "jsonb_count_val": 1000,
+   "text_each_v_ms": 0.241,
+   "text_each_v_val": 499500,
+   "jsonb_each_v_ms": 0.209,
+   "jsonb_each_v_val": 499500,
+   "jsonb_each_v_jsonb_ms": 0.116,
+   "jsonb_each_v_jsonb_val": 499500,
+   "parity": true
+  },
+  {
+   "n": 10000,
+   "doc_bytes": 128897,
+   "text_count_ms": 0.496,
+   "text_count_val": 10000,
+   "jsonb_count_ms": 0.155,
+   "jsonb_count_val": 10000,
+   "text_each_v_ms": 2.331,
+   "text_each_v_val": 49995000,
+   "jsonb_each_v_ms": 2.006,
+   "jsonb_each_v_val": 49995000,
+   "jsonb_each_v_jsonb_ms": 1.095,
+   "jsonb_each_v_jsonb_val": 49995000,
+   "parity": true
+  },
+  {
+   "n": 100000,
+   "doc_bytes": 1388897,
+   "text_count_ms": 4.819,
+   "text_count_val": 100000,
+   "jsonb_count_ms": 1.521,
+   "jsonb_count_val": 100000,
+   "text_each_v_ms": 23.556,
+   "text_each_v_val": 4999950000,
+   "jsonb_each_v_ms": 20.103,
+   "jsonb_each_v_val": 4999950000,
+   "jsonb_each_v_jsonb_ms": 10.854,
+   "jsonb_each_v_jsonb_val": 4999950000,
+   "parity": true
+  }
+ ],
+ "index": {
+  "n_rows": 200000,
+  "jsonb_copy_s": 0.143,
+  "queries": [
+   {
+    "phase": "scan",
+    "label": "count status=active (TEXT)",
+    "ms": 80.657,
+    "value": 2010,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "count status=active (JSONB)",
+    "ms": 27.257,
+    "value": 2010,
+    "plan": [
+     "SCAN b"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "count price>99.5 (TEXT)",
+    "ms": 87.622,
+    "value": 1008,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "sum price where status=active (TEXT)",
+    "ms": 81.753,
+    "value": 101254.56,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "sum price where status=active (JSONB)",
+    "ms": 27.635,
+    "value": 101254.56,
+    "plan": [
+     "SCAN b"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count status=active (TEXT, covering)",
+    "ms": 0.083,
+    "value": 2010,
+    "plan": [
+     "SEARCH t USING COVERING INDEX t_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count status=active (JSONB, covering)",
+    "ms": 0.082,
+    "value": 2010,
+    "plan": [
+     "SEARCH b USING COVERING INDEX b_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count price>99.5 (TEXT, covering)",
+    "ms": 0.041,
+    "value": 1008,
+    "plan": [
+     "SEARCH t USING COVERING INDEX t_price (<expr>>?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "sum price where status=active (TEXT)",
+    "ms": 3.336,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH t USING INDEX t_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "sum price where status=active (JSONB)",
+    "ms": 2.433,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH b USING INDEX b_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "count status=active",
+    "ms": 0.072,
+    "value": 2010,
+    "plan": [
+     "SEARCH jidx USING COVERING INDEX jidx_lookup (path=? AND value=?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "count price>99.5",
+    "ms": 0.04,
+    "value": 1008,
+    "plan": [
+     "SEARCH jidx USING COVERING INDEX jidx_lookup (path=? AND value>?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "sum price where status=active",
+    "ms": 18.164,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH jidx USING INDEX jidx_lookup (path=?)",
+     "LIST SUBQUERY 1",
+     "SEARCH jidx USING INDEX jidx_lookup (path=? AND value=?)",
+     "CREATE BLOOM FILTER"
+    ]
+   }
+  ],
+  "build_expr_idx_text_status_s": 0.122,
+  "build_expr_idx_jsonb_status_s": 0.067,
+  "build_expr_idx_text_price_s": 0.166,
+  "build_shadow_s": 0.057,
+  "build_shadow_idx_s": 0.115,
+  "sizes": {
+   "t": 37253120,
+   "b": 29286400,
+   "jidx": 11055104,
+   "indexes": 19374080
+  },
+  "db_size_total": 96972800,
+  "parity": {
+   "count_status": true,
+   "agg_price": true,
+   "count_range": true
+  }
+ },
+ "storage": {},
+ "threads": {
+  "text": {
+   "1": {
+    "scans_per_s": 22,
+    "total_scans": 26
+   },
+   "2": {
+    "scans_per_s": 43,
+    "total_scans": 52
+   },
+   "4": {
+    "scans_per_s": 50,
+    "total_scans": 64
+   }
+  },
+  "jsonb": {
+   "1": {
+    "scans_per_s": 70,
+    "total_scans": 84
+   },
+   "2": {
+    "scans_per_s": 139,
+    "total_scans": 168
+   },
+   "4": {
+    "scans_per_s": 162,
+    "total_scans": 199
+   }
+  }
+ }
+}

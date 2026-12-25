@@ -1,0 +1,31 @@
+{
+ "n_docs": 100000,
+ "queries": [
+  {
+   "label": "two json_extract on TEXT (2 parses/row)",
+   "ms": 53.95,
+   "value": 21566
+  },
+  {
+   "label": "jsonb(doc) once in subquery, then 2 lookups",
+   "ms": 60.32,
+   "value": 21566
+  },
+  {
+   "label": "two lookups on JSONB column",
+   "ms": 20.54,
+   "value": 21566
+  },
+  {
+   "label": "four json_extract on TEXT (4 parses/row)",
+   "ms": 57.34,
+   "value": 10779
+  },
+  {
+   "label": "jsonb(doc) once in subquery, then 4 lookups",
+   "ms": 65.37,
+   "value": 10779
+  }
+ ],
+ "parity": true
+}

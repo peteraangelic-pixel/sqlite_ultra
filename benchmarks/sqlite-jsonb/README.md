@@ -2,7 +2,7 @@
 
 This directory contains the Python harness, raw results, captured output, and charts for a stock SQLite 3.53.4 JSON TEXT-versus-JSONB baseline. The original run used ARM64 Neoverse-N1 (6 vCPU), Linux, GCC 13.3, and Python 3.12. Results are machine-specific; treat them as a measured baseline, not a universal performance guarantee.
 
-An independent GitHub Actions x86-64 validation run is documented in [`../../docs/sqlite-jsonb-x86-validation-2026-12-25.md`](../../docs/sqlite-jsonb-x86-validation-2026-12-25.md); its raw results and exact runner hardware are under `results/x86-github-actions-2026-12-25/`.
+GitHub Actions validation on x86-64, including three independent AMD EPYC allocations and one Intel Xeon allocation, is documented in [`../../docs/sqlite-jsonb-x86-validation-2026-12-25.md`](../../docs/sqlite-jsonb-x86-validation-2026-12-25.md). Raw results and runner hardware are under `results/x86-github-actions-51756281543/`; the first Intel run is archived separately under `results/x86-github-actions-2026-12-25/`.
 
 The suite tests aggregate-result parity and records timing for five JSON document corpora, key-position scaling, `json_each`/`jsonb_each`, path lookup/index strategies, storage and conversion cost, and multithreaded reads. The original measurements are in `results/results.json` and `results/reuse.json`; `results/run.log` captures the run output. Six PNGs under `charts/` are rendered from the results.
 
