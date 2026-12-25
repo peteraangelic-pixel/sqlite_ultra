@@ -1,0 +1,44 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -214316,6 +214316,29 @@
+ **     -4    ',' seen    /     the index in zJson[] of the seen character
+ **     -5    ':' seen   /
+ */
++#ifdef SQLITE_ASCII
++/* Skip whole words of ordinary JSON string bytes.  A possible special
++** byte is handled by the existing scalar parser, including JSON5. */
++static u32 jsonSkipTextWords(const char *z, u32 i, u32 n){
++  const u64 low = LARGEST_UINT64 / 255;
++  const u64 high = low * 128;
++  while( i<=n && n-i>=8 ){
++    u64 w, q, b, a, special;
++    memcpy(&w, z+i, sizeof(w));
++    q = w ^ (low * '"');
++    b = w ^ (low * '\\');
++    a = w ^ (low * '\'');
++    special = ((w-(low*32)) & ~w)
++            | ((q-low) & ~q)
++            | ((b-low) & ~b)
++            | ((a-low) & ~a);
++    if( special & high ) break;
++    i += 8;
++  }
++  return i;
++}
++#endif
++
+ static int jsonTranslateTextToBlob(JsonParse *pParse, u32 i){
+   char c;
+   u32 j;
+@@ -214499,6 +214522,11 @@
+           j += 2;
+         }else{
+           j += 3;
++#ifdef SQLITE_ASCII
++          if( j==i+25 && pParse->nJson>0 ){
++            j = jsonSkipTextWords(z, j, (u32)pParse->nJson);
++          }
++#endif
+           continue;
+         }
+       }

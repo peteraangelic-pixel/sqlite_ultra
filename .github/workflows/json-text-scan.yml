@@ -1,0 +1,43 @@
+name: SQLite JSON text scanner experiment
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/sqlite-json-text-scan]
+    paths: ['.github/workflows/json-text-scan.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [stock, ultra]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: simdjson/simdjson
+          ref: 980f2ad3afb12729157b44ed33d2bac41b67b54b
+          path: work/simdjson
+          persist-credentials: false
+      - name: Verify and measure the JSON scanner
+        env:
+          SOURCE_VARIANT: ${{ matrix.source }}
+        run: |
+          bash experiments/json-text-scan/run.sh work/simdjson/jsonexamples/twitter.json \
+            work/simdjson/jsonexamples/citm_catalog.json work/json-text-scan "$SOURCE_VARIANT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: json-text-scan-${{ matrix.source }}
+          path: |
+            work/json-text-scan/*/samples.json
+            work/json-text-scan/*/summary.txt
+            work/json-text-scan/*/environment.txt
