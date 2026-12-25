@@ -1,0 +1,567 @@
+{
+ "env": {
+  "sqlite_version": "3.53.4",
+  "sqlite_compile": "gcc -O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0",
+  "machine": "aarch64",
+  "cpu": "aarch64",
+  "cpus": 6,
+  "kernel": "6.18.38+",
+  "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "python": "3.12.3"
+ },
+ "scan": {
+  "small_wide": {
+   "n_docs": 100000,
+   "avg_text_bytes": 180.1,
+   "insert_text_us_per_doc": 3.64,
+   "text_to_jsonb_us_per_doc": 1.12,
+   "size_text_bytes": 34177024,
+   "size_jsonb_bytes": 14626816,
+   "avg_jsonb_bytes": 133.6,
+   "desc": "100k docs ~180 B: flat object, small array, nested object",
+   "queries": [
+    {
+     "query": "extract_first_key",
+     "text_ms": 103.054,
+     "jsonb_ms": 28.36,
+     "ratio": 3.63,
+     "parity": true,
+     "value": 4999950000
+    },
+    {
+     "query": "filter ->> name",
+     "text_ms": 105.82,
+     "jsonb_ms": 31.183,
+     "ratio": 3.39,
+     "parity": true,
+     "value": 111
+    },
+    {
+     "query": "json_error_position=0",
+     "text_ms": 77.333,
+     "jsonb_ms": 50.33,
+     "ratio": 1.54,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "json_type tags",
+     "text_ms": 99.781,
+     "jsonb_ms": 26.294,
+     "ratio": 3.79,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "json_each tags",
+     "text_ms": 97.075,
+     "jsonb_ms": 32.406,
+     "ratio": 3.0,
+     "parity": true,
+     "value": 300000
+    },
+    {
+     "query": "text length desc",
+     "text_ms": 113.368,
+     "jsonb_ms": 39.396,
+     "ratio": 2.88,
+     "parity": true,
+     "value": 6000000
+    },
+    {
+     "query": "json_group_array ids",
+     "text_ms": 107.812,
+     "jsonb_ms": 32.741,
+     "ratio": 3.29,
+     "parity": true,
+     "value": 588891
+    }
+   ]
+  },
+  "medium_nested": {
+   "n_docs": 10000,
+   "avg_text_bytes": 1183.3,
+   "insert_text_us_per_doc": 4.36,
+   "text_to_jsonb_us_per_doc": 5.23,
+   "size_text_bytes": 23965696,
+   "size_jsonb_bytes": 10272768,
+   "avg_jsonb_bytes": 921.3,
+   "desc": "10k docs ~2 KB: nested user, 10-item array, 10-key object",
+   "queries": [
+    {
+     "query": "meta.ver",
+     "text_ms": 47.704,
+     "jsonb_ms": 4.909,
+     "ratio": 9.72,
+     "parity": true,
+     "value": 59985
+    },
+    {
+     "query": "filter user.tier",
+     "text_ms": 48.337,
+     "jsonb_ms": 4.921,
+     "ratio": 9.82,
+     "parity": true,
+     "value": 2500
+    },
+    {
+     "query": "attrs last key a9",
+     "text_ms": 49.777,
+     "jsonb_ms": 6.562,
+     "ratio": 7.59,
+     "parity": true,
+     "value": 5023188
+    },
+    {
+     "query": "json_each items",
+     "text_ms": 48.059,
+     "jsonb_ms": 6.797,
+     "ratio": 7.07,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> price",
+     "text_ms": 129.891,
+     "jsonb_ms": 88.547,
+     "ratio": 1.47,
+     "parity": true,
+     "value": 10013766.0
+    },
+    {
+     "query": "jsonb_each ->> price",
+     "text_ms": 80.148,
+     "jsonb_ms": 39.287,
+     "ratio": 2.04,
+     "parity": true,
+     "value": 10013766.0
+    }
+   ]
+  },
+  "large_array": {
+   "n_docs": 500,
+   "avg_text_bytes": 45109.7,
+   "insert_text_us_per_doc": 20.64,
+   "text_to_jsonb_us_per_doc": 108.52,
+   "size_text_bytes": 43536384,
+   "size_jsonb_bytes": 20746240,
+   "avg_jsonb_bytes": 41302.7,
+   "desc": "500 docs ~50 KB: 200-element event array",
+   "queries": [
+    {
+     "query": "json_array_length",
+     "text_ms": 40.542,
+     "jsonb_ms": 3.326,
+     "ratio": 12.19,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "deep events[199].ts",
+     "text_ms": 40.975,
+     "jsonb_ms": 3.424,
+     "ratio": 11.97,
+     "parity": true,
+     "value": 850124849500
+    },
+    {
+     "query": "json_each events",
+     "text_ms": 42.385,
+     "jsonb_ms": 5.256,
+     "ratio": 8.06,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> type=click",
+     "text_ms": 122.447,
+     "jsonb_ms": 85.489,
+     "ratio": 1.43,
+     "parity": true,
+     "value": 25000
+    },
+    {
+     "query": "jsonb_each ->> type=click",
+     "text_ms": 67.306,
+     "jsonb_ms": 30.304,
+     "ratio": 2.22,
+     "parity": true,
+     "value": 25000
+    }
+   ]
+  },
+  "escaped_unicode": {
+   "n_docs": 20000,
+   "avg_text_bytes": 292.9,
+   "insert_text_us_per_doc": 4.05,
+   "text_to_jsonb_us_per_doc": 0.97,
+   "size_text_bytes": 13176832,
+   "size_jsonb_bytes": 6328320,
+   "avg_jsonb_bytes": 298.4,
+   "desc": "20k docs ~500 B: escapes, mixed ensure_ascii, CJK",
+   "queries": [
+    {
+     "query": "json_error_position=0",
+     "text_ms": 11.967,
+     "jsonb_ms": 14.223,
+     "ratio": 0.84,
+     "parity": true,
+     "value": 20000
+    },
+    {
+     "query": "note length",
+     "text_ms": 29.607,
+     "jsonb_ms": 18.375,
+     "ratio": 1.61,
+     "parity": true,
+     "value": 3280000
+    },
+    {
+     "query": "note LIKE %\u00e9%",
+     "text_ms": 26.919,
+     "jsonb_ms": 15.622,
+     "ratio": 1.72,
+     "parity": true,
+     "value": 20000
+    },
+    {
+     "query": "path ->>",
+     "text_ms": 19.559,
+     "jsonb_ms": 8.325,
+     "ratio": 2.35,
+     "parity": true,
+     "value": 448890
+    }
+   ]
+  },
+  "huge_doc": {
+   "n_docs": 20,
+   "avg_text_bytes": 974676.3,
+   "insert_text_us_per_doc": 422.39,
+   "text_to_jsonb_us_per_doc": 1432.05,
+   "size_text_bytes": 38543360,
+   "size_jsonb_bytes": 19025920,
+   "avg_jsonb_bytes": 949673.3,
+   "desc": "20 docs ~1 MB: 900 KB string, 5000-element array",
+   "queries": [
+    {
+     "query": "blob length",
+     "text_ms": 37.556,
+     "jsonb_ms": 18.452,
+     "ratio": 2.04,
+     "parity": true,
+     "value": 18004000
+    },
+    {
+     "query": "json_each 5000",
+     "text_ms": 23.774,
+     "jsonb_ms": 4.583,
+     "ratio": 5.19,
+     "parity": true,
+     "value": 100000
+    },
+    {
+     "query": "each ->> v sum",
+     "text_ms": 77.01,
+     "jsonb_ms": 58.511,
+     "ratio": 1.32,
+     "parity": true,
+     "value": 49924319315
+    }
+   ]
+  }
+ },
+ "keypos": [
+  {
+   "n_keys": 1,
+   "doc_bytes": 8,
+   "text_first_us": 2.071,
+   "text_last_us": 2.056,
+   "jsonb_first_us": 1.639,
+   "jsonb_last_us": 1.636
+  },
+  {
+   "n_keys": 8,
+   "doc_bytes": 57,
+   "text_first_us": 2.294,
+   "text_last_us": 2.426,
+   "jsonb_first_us": 1.654,
+   "jsonb_last_us": 1.759
+  },
+  {
+   "n_keys": 64,
+   "doc_bytes": 557,
+   "text_first_us": 4.112,
+   "text_last_us": 4.852,
+   "jsonb_first_us": 1.686,
+   "jsonb_last_us": 2.43
+  },
+  {
+   "n_keys": 512,
+   "doc_bytes": 5413,
+   "text_first_us": 20.347,
+   "text_last_us": 26.019,
+   "jsonb_first_us": 2.076,
+   "jsonb_last_us": 7.762
+  },
+  {
+   "n_keys": 4096,
+   "doc_bytes": 51029,
+   "text_first_us": 147.655,
+   "text_last_us": 193.212,
+   "jsonb_first_us": 4.205,
+   "jsonb_last_us": 49.762
+  }
+ ],
+ "arrays": [
+  {
+   "n": 10,
+   "doc_bytes": 107,
+   "text_count_ms": 0.017,
+   "text_count_val": 10,
+   "jsonb_count_ms": 0.015,
+   "jsonb_count_val": 10,
+   "text_each_v_ms": 0.024,
+   "text_each_v_val": 45,
+   "jsonb_each_v_ms": 0.022,
+   "jsonb_each_v_val": 45,
+   "jsonb_each_v_jsonb_ms": 0.019,
+   "jsonb_each_v_jsonb_val": 45,
+   "parity": true
+  },
+  {
+   "n": 100,
+   "doc_bytes": 1097,
+   "text_count_ms": 0.026,
+   "text_count_val": 100,
+   "jsonb_count_ms": 0.017,
+   "jsonb_count_val": 100,
+   "text_each_v_ms": 0.079,
+   "text_each_v_val": 4950,
+   "jsonb_each_v_ms": 0.07,
+   "jsonb_each_v_val": 4950,
+   "jsonb_each_v_jsonb_ms": 0.044,
+   "jsonb_each_v_jsonb_val": 4950,
+   "parity": true
+  },
+  {
+   "n": 1000,
+   "doc_bytes": 11897,
+   "text_count_ms": 0.117,
+   "text_count_val": 1000,
+   "jsonb_count_ms": 0.038,
+   "jsonb_count_val": 1000,
+   "text_each_v_ms": 0.628,
+   "text_each_v_val": 499500,
+   "jsonb_each_v_ms": 0.548,
+   "jsonb_each_v_val": 499500,
+   "jsonb_each_v_jsonb_ms": 0.298,
+   "jsonb_each_v_jsonb_val": 499500,
+   "parity": true
+  },
+  {
+   "n": 10000,
+   "doc_bytes": 128897,
+   "text_count_ms": 1.06,
+   "text_count_val": 10000,
+   "jsonb_count_ms": 0.246,
+   "jsonb_count_val": 10000,
+   "text_each_v_ms": 6.248,
+   "text_each_v_val": 49995000,
+   "jsonb_each_v_ms": 5.416,
+   "jsonb_each_v_val": 49995000,
+   "jsonb_each_v_jsonb_ms": 2.83,
+   "jsonb_each_v_jsonb_val": 49995000,
+   "parity": true
+  },
+  {
+   "n": 100000,
+   "doc_bytes": 1388897,
+   "text_count_ms": 11.085,
+   "text_count_val": 100000,
+   "jsonb_count_ms": 2.428,
+   "jsonb_count_val": 100000,
+   "text_each_v_ms": 62.949,
+   "text_each_v_val": 4999950000,
+   "jsonb_each_v_ms": 54.078,
+   "jsonb_each_v_val": 4999950000,
+   "jsonb_each_v_jsonb_ms": 28.08,
+   "jsonb_each_v_jsonb_val": 4999950000,
+   "parity": true
+  }
+ ],
+ "index": {
+  "n_rows": 200000,
+  "jsonb_copy_s": 0.269,
+  "queries": [
+   {
+    "phase": "scan",
+    "label": "count status=active (TEXT)",
+    "ms": 180.637,
+    "value": 2010,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "count status=active (JSONB)",
+    "ms": 57.038,
+    "value": 2010,
+    "plan": [
+     "SCAN b"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "count price>99.5 (TEXT)",
+    "ms": 187.83,
+    "value": 1008,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "sum price where status=active (TEXT)",
+    "ms": 181.588,
+    "value": 101254.56,
+    "plan": [
+     "SCAN t"
+    ]
+   },
+   {
+    "phase": "scan",
+    "label": "sum price where status=active (JSONB)",
+    "ms": 56.569,
+    "value": 101254.56,
+    "plan": [
+     "SCAN b"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count status=active (TEXT, covering)",
+    "ms": 0.154,
+    "value": 2010,
+    "plan": [
+     "SEARCH t USING COVERING INDEX t_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count status=active (JSONB, covering)",
+    "ms": 0.147,
+    "value": 2010,
+    "plan": [
+     "SEARCH b USING COVERING INDEX b_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "count price>99.5 (TEXT, covering)",
+    "ms": 0.066,
+    "value": 1008,
+    "plan": [
+     "SEARCH t USING COVERING INDEX t_price (<expr>>?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "sum price where status=active (TEXT)",
+    "ms": 5.254,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH t USING INDEX t_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "expr idx",
+    "label": "sum price where status=active (JSONB)",
+    "ms": 3.607,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH b USING INDEX b_status (<expr>=?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "count status=active",
+    "ms": 0.14,
+    "value": 2010,
+    "plan": [
+     "SEARCH jidx USING COVERING INDEX jidx_lookup (path=? AND value=?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "count price>99.5",
+    "ms": 0.066,
+    "value": 1008,
+    "plan": [
+     "SEARCH jidx USING COVERING INDEX jidx_lookup (path=? AND value>?)"
+    ]
+   },
+   {
+    "phase": "shadow",
+    "label": "sum price where status=active",
+    "ms": 31.461,
+    "value": 101254.56,
+    "plan": [
+     "SEARCH jidx USING INDEX jidx_lookup (path=?)",
+     "LIST SUBQUERY 1",
+     "SEARCH jidx USING INDEX jidx_lookup (path=? AND value=?)",
+     "CREATE BLOOM FILTER"
+    ]
+   }
+  ],
+  "build_expr_idx_text_status_s": 0.26,
+  "build_expr_idx_jsonb_status_s": 0.135,
+  "build_expr_idx_text_price_s": 0.332,
+  "build_shadow_s": 0.107,
+  "build_shadow_idx_s": 0.232,
+  "sizes": {
+   "t": 37253120,
+   "b": 29286400,
+   "jidx": 11055104,
+   "indexes": 19374080
+  },
+  "db_size_total": 96972800,
+  "parity": {
+   "count_status": true,
+   "agg_price": true,
+   "count_range": true
+  }
+ },
+ "storage": {},
+ "threads": {
+  "text": {
+   "1": {
+    "scans_per_s": 9,
+    "total_scans": 11
+   },
+   "2": {
+    "scans_per_s": 18,
+    "total_scans": 23
+   },
+   "4": {
+    "scans_per_s": 36,
+    "total_scans": 47
+   }
+  },
+  "jsonb": {
+   "1": {
+    "scans_per_s": 32,
+    "total_scans": 39
+   },
+   "2": {
+    "scans_per_s": 65,
+    "total_scans": 79
+   },
+   "4": {
+    "scans_per_s": 128,
+    "total_scans": 156
+   }
+  }
+ }
+}
