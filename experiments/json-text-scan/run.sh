@@ -29,7 +29,16 @@ fi
 cc=${CC:-gcc}
 cpu=$(awk '/^Cpus_allowed_list:/{split($2, cpus, /[,-]/); print cpus[1]}' /proc/self/status)
 flags=(-O2 -fPIC -shared -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_ENABLE_DBSTAT_VTAB)
-if [[ "${4:-stock}" == ultra ]]; then flags+=(-D_GNU_SOURCE); fi
+link_flags=(-Wl,-z,defs -lm)
+if [[ "${4:-stock}" == ultra ]]; then
+    flags+=(-D_GNU_SOURCE)
+    mkdir -p "$out/rust"
+    cp "$repo/Cargo.toml" "$repo/Cargo.lock" "$out/rust/"
+    cp "$repo/Sqlite - Claude Code/Best/lib.rs" "$out/rust/lib.rs"
+    RUSTFLAGS="-C relocation-model=pic" cargo build --release --locked \
+        --manifest-path "$out/rust/Cargo.toml" --target-dir "$out/rust/target"
+    link_flags=("$out/rust/target/release/libsqlite_ultra.a" -Wl,-z,defs -ldl -lpthread -lm)
+fi
 {
     "$cc" --version
     lscpu
@@ -39,8 +48,8 @@ if [[ "${4:-stock}" == ultra ]]; then flags+=(-D_GNU_SOURCE); fi
 } > "$out/environment.txt"
 cp "$source" "$out/sqlite3.c"
 patch --batch --forward -d "$out" -p1 < "$root/sqlite-3.53.4.patch"
-"$cc" "${flags[@]}" -o "$out/libbase.so" "$source" -lm
-"$cc" "${flags[@]}" -o "$out/libcandidate.so" "$out/sqlite3.c" -lm
+"$cc" "${flags[@]}" -o "$out/libbase.so" "$source" "${link_flags[@]}"
+"$cc" "${flags[@]}" -o "$out/libcandidate.so" "$out/sqlite3.c" "${link_flags[@]}"
 PYTHONDONTWRITEBYTECODE=1 taskset -c "$cpu" python3 "$root/verify_and_bench.py" \
     "$out/libbase.so" "$out/libcandidate.so" "$twitter" "$citm" "$out/samples.json" |
     tee "$out/summary.txt"
